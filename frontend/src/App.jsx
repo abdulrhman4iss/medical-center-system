@@ -292,12 +292,14 @@ async function supabaseRequest(path, options = {}) {
     return { results: rows };
   }
   const body = options.body ? sbSanitize(endpoint, JSON.parse(options.body)) : {};
-  rowsCache.delete(endpoint); optionsCache.delete(endpoint);
   if (method === "POST") {
     const { data } = await sbFetch(table, `?select=${selectCols(endpoint)}`, {
       method: "POST", headers: { Prefer: "return=representation" },
       body: JSON.stringify(body) });
-    return (await sbEnrich(endpoint, data || []))[0] || {};
+    const saved=(await sbEnrich(endpoint, data || []))[0] || {};
+    if(rowsCache.has(endpoint)) rowsCache.set(endpoint,[saved,...rowsCache.get(endpoint)]);
+    if(optionsCache.has(endpoint)) optionsCache.set(endpoint,[saved,...optionsCache.get(endpoint)]);
+    return saved;
   }
   if (method === "PATCH") {
     const { data } = await sbFetch(table,
@@ -305,10 +307,15 @@ async function supabaseRequest(path, options = {}) {
         method: "PATCH", headers: { Prefer: "return=representation" },
         body: JSON.stringify(body) });
     if (!data?.length) throw new Error("السجل غير موجود");
-    return (await sbEnrich(endpoint, data))[0];
+    const saved=(await sbEnrich(endpoint, data))[0];
+    for(const c of [rowsCache,optionsCache]) if(c.has(endpoint))
+      c.set(endpoint,c.get(endpoint).map(r=>r.id===id?{...r,...saved}:r));
+    return saved;
   }
   if (method === "DELETE") {
     await sbFetch(table, `?id=eq.${id}`, { method: "DELETE" });
+    for(const c of [rowsCache,optionsCache]) if(c.has(endpoint))
+      c.set(endpoint,c.get(endpoint).filter(r=>r.id!==id));
     return {};
   }
   throw new Error("عملية غير مدعومة");
@@ -369,6 +376,13 @@ const GROUP_ICONS = {"المحاسبة والأستاذ العام":"📚","ال
 const iconOf = (endpoint) => ICONS[endpoint] || "✚";
 
 const optionsCache = new Map(), optionsInflight = new Map();
+const pageCache = new Map(); let dashCache = null;
+function prefetchIdle(){
+  const run=()=>["account-balances","chart-accounts","currencies","fiscal-years","payment-methods","customers"]
+    .forEach(ep=>{ if(!pageCache.has(ep)) request(`/${ep}/?page_size=500`)
+      .then(d=>pageCache.set(ep,listOf(d))).catch(()=>{}); });
+  if(window.requestIdleCallback) requestIdleCallback(run,{timeout:2500}); else setTimeout(run,600);
+}
 function useOptions(endpoint) {
   const [options, setOptions] = useState(() => optionsCache.get(endpoint) || []);
   useEffect(() => {
@@ -457,7 +471,8 @@ const REQUIRED = {
   "pharmacy-invoice-items":["invoice","medicine"],
 };
 function EntityPage({ entity, notify }) {
-  const [allRows, setAllRows] = useState([]);
+  const [allRows, setAllRows] = useState(() => pageCache.get(entity.endpoint) || []);
+  const [loading, setLoading] = useState(() => !pageCache.has(entity.endpoint));
   const [search, setSearch] = useState("");
   const [debounced, setDebounced] = useState("");
   const [visible, setVisible] = useState(100);
@@ -471,8 +486,8 @@ function EntityPage({ entity, notify }) {
   useEffect(() => {
     let live = true;
     request(`/${entity.endpoint}/?page_size=500`)
-      .then((data) => { if (live) { setAllRows(listOf(data)); setError(""); } })
-      .catch((e) => live && setError(`تعذر الاتصال بالخادم: ${e.message}`));
+      .then((data) => { if (live) { const r=listOf(data); pageCache.set(entity.endpoint,r); setAllRows(r); setError(""); setLoading(false); } })
+      .catch((e) => live && (setLoading(false), setError(`تعذر الاتصال بالخادم: ${e.message}`)));
     return () => { live = false; };
   }, [entity]);
   useEffect(() => {
@@ -522,9 +537,9 @@ function EntityPage({ entity, notify }) {
         .find((r) => r.id === Number(body[name]));
       if (target) optimistic[`${name}_label`] = labelOf(target);
     }
-    setAllRows((rs) => isEdit
+    setAllRows((rs) => { const n=isEdit
       ? rs.map((r) => (r.id === tempId ? optimistic : r))
-      : [optimistic, ...rs]);
+      : [optimistic, ...rs]; pageCache.set(entity.endpoint,n); return n; });
     setEditing(null);
     setError("");
     notify(isEdit ? "تم حفظ التعديل" : "تمت الإضافة");
@@ -534,10 +549,11 @@ function EntityPage({ entity, notify }) {
                         { method: "PATCH", body: JSON.stringify(body) })
         : await request(`/${entity.endpoint}/`,
                         { method: "POST", body: JSON.stringify(body) });
-      setAllRows((rs) => rs.map((r) =>
-        r.id === tempId ? { ...optimistic, ...saved } : r));
+      setAllRows((rs) => { const n=rs.map((r) =>
+        r.id === tempId ? { ...optimistic, ...saved } : r);
+        pageCache.set(entity.endpoint,n); return n; });
     } catch (err) {
-      setAllRows(prevRows);
+      setAllRows(prevRows); pageCache.set(entity.endpoint,prevRows);
       setEditing(prevEditing);
       setError(err.message);
     }
@@ -546,12 +562,13 @@ function EntityPage({ entity, notify }) {
   const remove = async (row) => {
     if (!confirm(`حذف «${labelOf(row)}» نهائيًا؟`)) return;
     const prevRows = allRows;
-    setAllRows((rs) => rs.filter((r) => r.id !== row.id));
+    setAllRows((rs) => { const n=rs.filter((r) => r.id !== row.id);
+      pageCache.set(entity.endpoint,n); return n; });
     notify("تم الحذف");
     try {
       await request(`/${entity.endpoint}/${row.id}/`, { method: "DELETE" });
     } catch (err) {
-      setAllRows(prevRows);
+      setAllRows(prevRows); pageCache.set(entity.endpoint,prevRows);
       setError(err.message);
     }
   };
@@ -603,7 +620,9 @@ function EntityPage({ entity, notify }) {
                 </td>
               </tr>
             ))}
-            {!rows.length && (
+            {loading && !rows.length && [1,2,3,4,5].map(i=>(
+              <tr key={i} className="skel-row"><td colSpan={columns.length+1}><span className="skel"/></td></tr>))}
+            {!loading && !rows.length && (
               <tr><td colSpan={columns.length + 1} className="empty">
                 لا توجد سجلات بعد — اضغط «إضافة» للبدء
               </td></tr>
@@ -637,10 +656,10 @@ function EntityPage({ entity, notify }) {
 }
 
 function Dashboard({ go }) {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(dashCache);
   const [error, setError] = useState("");
   useEffect(() => {
-    request("/dashboard/").then(setData)
+    request("/dashboard/").then(d=>{dashCache=d;setData(d);prefetchIdle();})
       .catch((e) => setError(`تعذر الاتصال بالخادم: ${e.message}`));
   }, []);
   const cards = [
