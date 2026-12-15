@@ -3,6 +3,12 @@ import { ENTITIES, GROUPS } from "./entities.js";
 import { CHART_SEED } from "./seedData.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
+// Supabase (PostgreSQL) is used when both env vars are present, e.g. on
+// Vercel: VITE_SUPABASE_URL + VITE_SUPABASE_ANON_KEY. Without them the
+// Django API is tried, then the full system falls back to local storage.
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL || "").replace(/\/$/, "");
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY || "";
+const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 
 // Complete system data: API when backend is available; otherwise the full
 // system runs on persistent browser storage with the same screens and CRUD.
@@ -104,8 +110,157 @@ function localRequest(path, options = {}) {
   }
   throw new Error("عملية غير مدعومة");
 }
+
+// ---- Supabase REST (PostgREST) data layer ----
+// Table names are the endpoints with '-' -> '_' (see supabase/schema.sql);
+// column names match the Django/API/frontend field names exactly.
+const tableOf = (endpoint) => endpoint.replaceAll("-", "_");
+class SupabaseUnavailable extends Error {}
+async function sbFetch(table, query = "", options = {}) {
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
+      ...options,
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json",
+        ...(options.headers || {}),
+      },
+      signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
+    });
+  } catch {
+    throw new SupabaseUnavailable("supabase unreachable");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    // Missing schema / bad key / RLS block: fall back to local mode so the
+    // system keeps working until schema.sql is run and env vars are set.
+    if ([401, 403, 404].includes(res.status) ||
+        ["PGRST205", "PGRST202", "42P01", "42501"].includes(data?.code)) {
+      throw new SupabaseUnavailable(data?.message || `supabase ${res.status}`);
+    }
+    if (data?.code === "23503") {
+      throw new Error("لا يمكن الحذف: السجل مرتبط بسجلات أخرى");
+    }
+    throw new Error(data?.message || data?.hint || `خطأ ${res.status}`);
+  }
+  return { res, data };
+}
+const selectCols = (endpoint) => endpoint === "users"
+  ? "id,username,first_name,last_name,email,is_staff,is_active,created_at,updated_at"
+  : "*";
+async function sbRows(endpoint) {
+  const { data } = await sbFetch(tableOf(endpoint),
+    `?select=${selectCols(endpoint)}&order=id.asc&limit=500`);
+  return data || [];
+}
+async function sbEnrich(endpoint, rows) {
+  const relations = (ENTITIES[endpoint]?.fields || [])
+    .filter(([, , type]) => type === "relation");
+  if (!relations.length || !rows.length) return rows;
+  const targets = {};
+  for (const [, , , extra] of [...new Map(relations.map((f) => [f[3], f])).values()]) {
+    try {
+      const targetRows = await sbRows(extra);
+      targets[extra] = new Map(targetRows.map((r) => [r.id, r]));
+    } catch { targets[extra] = new Map(); }
+  }
+  return rows.map((row) => {
+    const out = { ...row };
+    for (const [name, , , extra] of relations) {
+      const target = row[name] != null ? targets[extra]?.get(row[name]) : null;
+      if (target) out[`${name}_label`] = labelOf(target);
+    }
+    return out;
+  });
+}
+function sbSanitize(endpoint, body) {
+  const out = {};
+  for (const [name, , type] of ENTITIES[endpoint]?.fields || []) {
+    if (name === "password" || !(name in body)) continue; // never stored client-side
+    let value = body[name];
+    if (type === "relation") value = value === "" || value == null ? null : Number(value);
+    else if (type === "number") value = value === "" || value == null ? 0 : Number(value);
+    else if (type === "checkbox") value = Boolean(value);
+    else if (type === "date" || name === "booking_time") value = value || null;
+    else if (type === "select") { if (!value) continue; } // keep DB default
+    else if (value == null) value = "";
+    out[name] = value;
+  }
+  if (!out.code) delete out.code; // DB trigger generates it (GL code for customers/insurance)
+  return out;
+}
+async function sbCount(endpoint) {
+  const { res } = await sbFetch(tableOf(endpoint), "?select=id&limit=1",
+    { headers: { Prefer: "count=exact" } });
+  return Number((res.headers.get("content-range") || "/0").split("/")[1]) || 0;
+}
+async function supabaseRequest(path, options = {}) {
+  const [pathname, query = ""] = path.split("?");
+  const parts = pathname.split("/").filter(Boolean);
+  const method = options.method || "GET";
+  if (parts[0] === "dashboard") {
+    const [chart, balances, customers, insurance, patients, bookings, doctors, medicines] =
+      await Promise.all([
+        sbCount("chart-accounts"), sbRows("account-balances"),
+        sbCount("customers"), sbCount("insurance-companies"),
+        sbCount("patients"), sbCount("bookings"), sbCount("doctors"),
+        sbCount("medicines")]);
+    const { data: top } = await sbFetch("chart_accounts",
+      "?select=level&order=level.desc&limit=1");
+    return {
+      chart_accounts: chart, chart_levels: top?.[0]?.level || 0,
+      account_balances: balances.length,
+      balances_total_debit: balances.reduce((s, r) => s + Number(r.debit || 0), 0),
+      balances_total_credit: balances.reduce((s, r) => s + Number(r.credit || 0), 0),
+      customers, insurance_companies: insurance, patients, bookings,
+      doctors, medicines };
+  }
+  const endpoint = parts[0], id = parts[1] ? Number(parts[1]) : null;
+  if (!ENTITIES[endpoint]) throw new Error("غير موجود");
+  const table = tableOf(endpoint);
+  if (method === "GET") {
+    const search = new URLSearchParams(query).get("search") || "";
+    let rows = await sbEnrich(endpoint, await sbRows(endpoint));
+    if (search) rows = rows.filter((r) => JSON.stringify(r).includes(search));
+    return { results: rows };
+  }
+  const body = options.body ? sbSanitize(endpoint, JSON.parse(options.body)) : {};
+  if (method === "POST") {
+    const { data } = await sbFetch(table, `?select=${selectCols(endpoint)}`, {
+      method: "POST", headers: { Prefer: "return=representation" },
+      body: JSON.stringify(body) });
+    return (await sbEnrich(endpoint, data || []))[0] || {};
+  }
+  if (method === "PATCH") {
+    const { data } = await sbFetch(table,
+      `?id=eq.${id}&select=${selectCols(endpoint)}`, {
+        method: "PATCH", headers: { Prefer: "return=representation" },
+        body: JSON.stringify(body) });
+    if (!data?.length) throw new Error("السجل غير موجود");
+    return (await sbEnrich(endpoint, data))[0];
+  }
+  if (method === "DELETE") {
+    await sbFetch(table, `?id=eq.${id}`, { method: "DELETE" });
+    return {};
+  }
+  throw new Error("عملية غير مدعومة");
+}
+
 async function request(path, options = {}) {
   if (localMode) return localRequest(path, options);
+  if (supabaseConfigured) {
+    try {
+      return await supabaseRequest(path, options);
+    } catch (e) {
+      if (e instanceof SupabaseUnavailable) {
+        localMode = true;
+        return localRequest(path, options);
+      }
+      throw e;
+    }
+  }
   let res;
   try {
     res = await fetch(`${API}${path}`, {

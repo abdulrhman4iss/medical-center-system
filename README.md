@@ -140,3 +140,24 @@ python manage.py test apps.accounting
   (ورقة المتطلبات + الدليل المحاسبي).
 
 © issa
+
+
+## Supabase / PostgreSQL
+
+مشروع Supabase: `ajusuqkikkqgczqqjepn` — https://ajusuqkikkqgczqqjepn.supabase.co
+
+1. افتح Supabase Dashboard ← SQL Editor، والصق محتوى
+   [`supabase/schema.sql`](supabase/schema.sql) كاملًا وشغّله مرة واحدة.
+   ينشئ جداول الكيانات الـ39 كلها (أسماء الجداول هي أسماء الـAPI مع `_`
+   بدل `-`، وأسماء الأعمدة مطابقة لحقول Django والواجهة)، مع RLS
+   وسياسات anon مفتوحة للتطوير، وبذرة: العملات YER/SAR/USD، السنة
+   المالية 2026، شجرة الدليل المحاسبي 95 حسابًا، وطرق الدفع الثلاث.
+2. في Vercel (أو `frontend/.env.local`) اضبط متغيرين فقط:
+   `VITE_SUPABASE_URL` و`VITE_SUPABASE_ANON_KEY` (المفتاح العام anon
+   من Project Settings ← API — لا تضع مفتاح `service_role` في الواجهة أبدًا).
+3. عند وجود المتغيرين تستخدم الواجهة Supabase REST مباشرة؛ وبدونهما
+   تجرب Django API ثم ترجع للتخزين المحلي حتى لا يتوقف النظام.
+
+تنبيه أمني: سياسات anon الحالية مفتوحة للتطوير فقط (أي شخص معه المفتاح
+العام يقدر يقرأ ويكتب). قبل إدخال بيانات مرضى حقيقية فعّل Supabase Auth
+وشدّد سياسات RLS، ولا تخزن كلمات سر المستخدمين في جدول `users`.
