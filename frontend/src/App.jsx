@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { ENTITIES, GROUPS } from "./entities.js";
 import { CHART_SEED } from "./seedData.js";
 
@@ -14,6 +14,7 @@ const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 // system runs on persistent browser storage with the same screens and CRUD.
 const DB_KEY = "mc-system-v1";
 let localMode = false;
+let localDbCache = null;
 function seedDb() {
   const db = {};
   for (const ep of Object.keys(ENTITIES)) db[ep] = [];
@@ -39,6 +40,7 @@ function seedDb() {
   return db;
 }
 function loadDb() {
+  if (localDbCache) return localDbCache;
   try {
     const raw = localStorage.getItem(DB_KEY) || localStorage.getItem("mc-demo-v1");
     if (raw) {
@@ -51,17 +53,18 @@ function loadDb() {
       if (!db.users.length) db.users = seed.users;
       if (!db["account-balances"].length) db["account-balances"] = seed["account-balances"];
       localStorage.setItem(DB_KEY, JSON.stringify(db));
+      localDbCache = db;
       return db;
     }
   } catch {}
-  const db = seedDb(); localStorage.setItem(DB_KEY, JSON.stringify(db)); return db;
+  const db = seedDb(); localStorage.setItem(DB_KEY, JSON.stringify(db)); localDbCache = db; return db;
 }
-const saveDb = (db) => localStorage.setItem(DB_KEY, JSON.stringify(db));
+const saveDb = (db) => { localDbCache = db; localStorage.setItem(DB_KEY, JSON.stringify(db)); };
 // Arabic-tolerant search: hamza/taa-marbuta/alef-maqsura/diacritics/case.
 const norm = (v) => String(v ?? "").toLowerCase()
   .replace(/[ً-ٰٟ]/g, "").replace(/[إأآ]/g, "ا")
   .replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
-const matches = (row, q) => !q || norm(JSON.stringify(row)).includes(norm(q));
+const matches = (row, nq) => !nq || norm(JSON.stringify(row)).includes(nq);
 function enrich(db, endpoint, row) {
   const out = { ...row };
   for (const [name, , type, extra] of ENTITIES[endpoint]?.fields || []) {
@@ -128,7 +131,7 @@ function localRequest(path, options = {}) {
   if (method === "GET") {
     const search = new URLSearchParams(query).get("search") || "";
     let rows = db[endpoint].map((r) => enrich(db, endpoint, r));
-    if (search) rows = rows.filter((r) => matches(r, search));
+    if (search) { const nq = norm(search); rows = rows.filter((r) => matches(r, nq)); }
     return { results: rows };
   }
   const body = options.body ? JSON.parse(options.body) : {};
@@ -197,26 +200,37 @@ async function sbFetch(table, query = "", options = {}) {
 const selectCols = (endpoint) => endpoint === "users"
   ? "id,username,first_name,last_name,email,is_staff,is_active,created_at,updated_at"
   : "*";
+// Cache + in-flight de-duplication: relation tables (chart of accounts,
+ // currencies, fiscal years…) are fetched once, not on every save/search.
+const rowsCache = new Map(), rowsInflight = new Map();
 async function sbRows(endpoint) {
-  const rows = [], page = 1000;
-  for (let offset = 0; ; offset += page) {
-    const { data } = await sbFetch(tableOf(endpoint),
-      `?select=${selectCols(endpoint)}&order=id.asc&limit=${page}&offset=${offset}`);
-    rows.push(...(data || []));
-    if (!data || data.length < page) return rows;
-  }
+  if (rowsCache.has(endpoint)) return rowsCache.get(endpoint);
+  if (rowsInflight.has(endpoint)) return rowsInflight.get(endpoint);
+  const promise = (async () => {
+    const rows = [], page = 1000;
+    for (let offset = 0; ; offset += page) {
+      const { data } = await sbFetch(tableOf(endpoint),
+        `?select=${selectCols(endpoint)}&order=id.asc&limit=${page}&offset=${offset}`);
+      rows.push(...(data || []));
+      if (!data || data.length < page) break;
+    }
+    rowsCache.set(endpoint, rows);
+    return rows;
+  })();
+  rowsInflight.set(endpoint, promise);
+  try { return await promise; } finally { rowsInflight.delete(endpoint); }
 }
 async function sbEnrich(endpoint, rows) {
   const relations = (ENTITIES[endpoint]?.fields || [])
     .filter(([, , type]) => type === "relation");
   if (!relations.length || !rows.length) return rows;
   const targets = {};
-  for (const [, , , extra] of [...new Map(relations.map((f) => [f[3], f])).values()]) {
+  await Promise.all([...new Set(relations.map((f) => f[3]))].map(async (extra) => {
     try {
       const targetRows = await sbRows(extra);
       targets[extra] = new Map(targetRows.map((r) => [r.id, r]));
     } catch { targets[extra] = new Map(); }
-  }
+  }));
   return rows.map((row) => {
     const out = { ...row };
     for (const [name, , , extra] of relations) {
@@ -274,10 +288,11 @@ async function supabaseRequest(path, options = {}) {
   if (method === "GET") {
     const search = new URLSearchParams(query).get("search") || "";
     let rows = await sbEnrich(endpoint, await sbRows(endpoint));
-    if (search) rows = rows.filter((r) => matches(r, search));
+    if (search) { const nq = norm(search); rows = rows.filter((r) => matches(r, nq)); }
     return { results: rows };
   }
   const body = options.body ? sbSanitize(endpoint, JSON.parse(options.body)) : {};
+  rowsCache.delete(endpoint); optionsCache.delete(endpoint);
   if (method === "POST") {
     const { data } = await sbFetch(table, `?select=${selectCols(endpoint)}`, {
       method: "POST", headers: { Prefer: "return=representation" },
@@ -353,18 +368,25 @@ const ICONS = {
 const GROUP_ICONS = {"المحاسبة والأستاذ العام":"📚","العملاء والتأمين":"🛡️","المخزون والمشتريات":"📦","المستخدمون والصلاحيات":"🔐","العيادة والاستقبال":"🏥","الأشعة":"🩻","المختبر":"🔬","الصيدلية":"💊"};
 const iconOf = (endpoint) => ICONS[endpoint] || "✚";
 
+const optionsCache = new Map(), optionsInflight = new Map();
 function useOptions(endpoint) {
-  const [options, setOptions] = useState([]);
+  const [options, setOptions] = useState(() => optionsCache.get(endpoint) || []);
   useEffect(() => {
-    if (!endpoint) return;
-    request(`/${endpoint}/?page_size=500`)
-      .then((data) => setOptions(listOf(data)))
-      .catch(() => setOptions([]));
+    if (!endpoint || optionsCache.has(endpoint)) return;
+    if (!optionsInflight.has(endpoint)) {
+      optionsInflight.set(endpoint, request(`/${endpoint}/?page_size=500`)
+        .then((data) => { const rows = listOf(data); optionsCache.set(endpoint, rows); return rows; })
+        .catch(() => [])
+        .finally(() => optionsInflight.delete(endpoint)));
+    }
+    let live = true;
+    optionsInflight.get(endpoint).then((rows) => live && setOptions(rows));
+    return () => { live = false; };
   }, [endpoint]);
   return options;
 }
 
-function Field({ field, value, onChange }) {
+const Field = memo(function Field({ field, value, onChange }) {
   const [name, label, type, extra] = field;
   const options = useOptions(type === "relation" ? extra : null);
   if (type === "checkbox") {
@@ -406,7 +428,7 @@ function Field({ field, value, onChange }) {
       )}
     </label>
   );
-}
+});
 
 const REQUIRED = {
   users:["username"],"chart-accounts":["code","name"],currencies:["name_ar"],
@@ -435,25 +457,34 @@ const REQUIRED = {
   "pharmacy-invoice-items":["invoice","medicine"],
 };
 function EntityPage({ entity, notify }) {
-  const [rows, setRows] = useState([]);
+  const [allRows, setAllRows] = useState([]);
   const [search, setSearch] = useState("");
+  const [debounced, setDebounced] = useState("");
+  const [visible, setVisible] = useState(100);
   const [editing, setEditing] = useState(null); // null | {} | row
   const [form, setForm] = useState({});
   const [error, setError] = useState("");
   const columns = useMemo(() => entity.fields.slice(0, 6), [entity]);
 
-  const load = useCallback(async () => {
-    try {
-      const data = await request(
-        `/${entity.endpoint}/?page_size=500&search=${encodeURIComponent(search)}`);
-      setRows(listOf(data));
-      setError("");
-    } catch (e) {
-      setError(`تعذر الاتصال بالخادم: ${e.message}`);
-    }
-  }, [entity, search]);
-
-  useEffect(() => { load(); }, [load]);
+  // Load the entity once; searching is instant client-side filtering over a
+  // precomputed normalized index (zero requests per keystroke).
+  useEffect(() => {
+    let live = true;
+    request(`/${entity.endpoint}/?page_size=500`)
+      .then((data) => { if (live) { setAllRows(listOf(data)); setError(""); } })
+      .catch((e) => live && setError(`تعذر الاتصال بالخادم: ${e.message}`));
+    return () => { live = false; };
+  }, [entity]);
+  useEffect(() => {
+    const t = setTimeout(() => { setDebounced(search); setVisible(100); }, 200);
+    return () => clearTimeout(t);
+  }, [search]);
+  const indexed = useMemo(
+    () => allRows.map((row) => ({ row, q: norm(JSON.stringify(row)) })), [allRows]);
+  const rows = useMemo(() => {
+    const nq = norm(debounced);
+    return nq ? indexed.filter((x) => x.q.includes(nq)).map((x) => x.row) : allRows;
+  }, [indexed, allRows, debounced]);
 
   const openForm = (row) => {
     setEditing(row || {});
@@ -464,7 +495,11 @@ function EntityPage({ entity, notify }) {
     }
     setForm(initial);
   };
+  const onFieldChange = useCallback(
+    (name, value) => setForm((f) => ({ ...f, [name]: value })), []);
 
+  // Optimistic save/delete: UI updates instantly, exactly one request is
+  // sent, no refetch of the list or relation tables afterwards.
   const save = async (e) => {
     e.preventDefault();
     const missing = (REQUIRED[entity.endpoint] || [])
@@ -477,30 +512,46 @@ function EntityPage({ entity, notify }) {
       if (name === "code" && !body[name]) delete body[name];
       if (name === "password" && !body[name]) delete body[name];
     }
+    const isEdit = Boolean(editing.id);
+    const prevRows = allRows, prevEditing = editing;
+    const tempId = isEdit ? editing.id : -Date.now();
+    const optimistic = { ...(isEdit ? editing : {}), ...body, id: tempId };
+    for (const [name, , type, extra] of entity.fields) {
+      if (type !== "relation") continue;
+      const target = (optionsCache.get(extra) || [])
+        .find((r) => r.id === Number(body[name]));
+      if (target) optimistic[`${name}_label`] = labelOf(target);
+    }
+    setAllRows((rs) => isEdit
+      ? rs.map((r) => (r.id === tempId ? optimistic : r))
+      : [optimistic, ...rs]);
+    setEditing(null);
+    setError("");
+    notify(isEdit ? "تم حفظ التعديل" : "تمت الإضافة");
     try {
-      if (editing.id) {
-        await request(`/${entity.endpoint}/${editing.id}/`,
-                      { method: "PATCH", body: JSON.stringify(body) });
-        notify("تم حفظ التعديل");
-      } else {
-        await request(`/${entity.endpoint}/`,
-                      { method: "POST", body: JSON.stringify(body) });
-        notify("تمت الإضافة");
-      }
-      setEditing(null);
-      load();
+      const saved = isEdit
+        ? await request(`/${entity.endpoint}/${editing.id}/`,
+                        { method: "PATCH", body: JSON.stringify(body) })
+        : await request(`/${entity.endpoint}/`,
+                        { method: "POST", body: JSON.stringify(body) });
+      setAllRows((rs) => rs.map((r) =>
+        r.id === tempId ? { ...optimistic, ...saved } : r));
     } catch (err) {
+      setAllRows(prevRows);
+      setEditing(prevEditing);
       setError(err.message);
     }
   };
 
   const remove = async (row) => {
     if (!confirm(`حذف «${labelOf(row)}» نهائيًا؟`)) return;
+    const prevRows = allRows;
+    setAllRows((rs) => rs.filter((r) => r.id !== row.id));
+    notify("تم الحذف");
     try {
       await request(`/${entity.endpoint}/${row.id}/`, { method: "DELETE" });
-      notify("تم الحذف");
-      load();
     } catch (err) {
+      setAllRows(prevRows);
       setError(err.message);
     }
   };
@@ -540,7 +591,7 @@ function EntityPage({ entity, notify }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {rows.slice(0, visible).map((row) => (
               <tr key={row.id}>
                 {columns.map((field) => (
                   <td key={field[0]}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
@@ -560,6 +611,10 @@ function EntityPage({ entity, notify }) {
           </tbody>
         </table>
       </div>
+      {rows.length > visible && (
+        <button className="primary" onClick={() => setVisible((v) => v + 200)}>
+          عرض المزيد ({rows.length - visible} متبقي)
+        </button>)}
       {editing && (
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
           <form className="modal card" onSubmit={save}>
@@ -567,8 +622,7 @@ function EntityPage({ entity, notify }) {
             <div className="form-grid">
               {entity.fields.map((field) => (
                 <Field key={field[0]} field={field} value={form[field[0]]}
-                       onChange={(name, value) =>
-                         setForm((f) => ({ ...f, [name]: value }))} />
+                       onChange={onFieldChange} />
               ))}
             </div>
             <div className="modal-actions">
