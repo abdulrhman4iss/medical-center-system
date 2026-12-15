@@ -29,6 +29,13 @@ function seedDb() {
     { id: 2, code: "2", name: "جوالي", method_type: "محفظة", account: null, user: null, is_active: true },
     { id: 3, code: "3", name: "بنك الكريمي", method_type: "بنك", account: byCode("122"), user: null, is_active: true }];
   db["users"] = [{ id: 1, username: "admin", first_name: "مدير", last_name: "النظام", email: "", is_staff: true, is_active: true }];
+  // أرصدة افتتاحية نموذجية متوازنة لكل عملة — قابلة للتعديل من الشاشة.
+  const bal = (id, code, currency, debit, credit) => ({ id, account: byCode(code),
+    fiscal_year: 1, currency, debit, credit, note: "رصيد افتتاحي نموذجي — عدّله من هنا" });
+  db["account-balances"] = [
+    bal(1,"1210101",1,5000000,0), bal(2,"12201",1,15000000,0), bal(3,"2110101",1,0,20000000),
+    bal(4,"1210101",2,20000,0), bal(5,"12201",2,80000,0), bal(6,"2110101",2,0,100000),
+    bal(7,"1210101",3,5000,0), bal(8,"12201",3,20000,0), bal(9,"2110101",3,0,25000)];
   return db;
 }
 function loadDb() {
@@ -42,6 +49,7 @@ function loadDb() {
       if (!db["fiscal-years"].length) db["fiscal-years"] = seed["fiscal-years"];
       if (!db["payment-methods"].length) db["payment-methods"] = seed["payment-methods"];
       if (!db.users.length) db.users = seed.users;
+      if (!db["account-balances"].length) db["account-balances"] = seed["account-balances"];
       localStorage.setItem(DB_KEY, JSON.stringify(db));
       return db;
     }
@@ -501,6 +509,9 @@ function EntityPage({ entity, notify }) {
     if (type === "relation") return row[`${name}_label`] || "—";
     const value = row[name];
     if (typeof value === "boolean") return value ? "نشط" : "غير نشط";
+    if (value != null && value !== "" && !Number.isNaN(Number(value)) &&
+        ["debit","credit"].includes(name))
+      return Number(value).toLocaleString("en-US");
     return value ?? "—";
   };
 
@@ -512,9 +523,11 @@ function EntityPage({ entity, notify }) {
           <div><h1>{entity.title}</h1><p>{rows.length} سجل</p></div>
         </div>
         <button className="primary" onClick={() => openForm(null)}>
-          ＋ إضافة
+          {entity.endpoint === "account-balances" ? "＋ إضافة رصيد" : "＋ إضافة"}
         </button>
       </div>
+      {entity.endpoint === "account-balances" && (
+        <div className="page-help">من هنا تدخل أرصدة الحسابات: اضغط «إضافة رصيد»، ثم اختر الحساب والسنة المالية 2026 والعملة (YER / SAR / USD)، واكتب المبلغ في «مدين» أو «دائن» فقط، ثم احفظ. الأرصدة النموذجية الموجودة قابلة للتعديل والحذف.</div>)}
       {error && <div className="alert">{error}</div>}
       <input className="search" placeholder="ابحث بالرمز أو الاسم…"
              value={search} onChange={(e) => setSearch(e.target.value)} />

@@ -1256,5 +1256,18 @@ update public.payment_methods
 set "user" = (select id from public.users where username = 'admin')
 where "user" is null;
 
+-- Sample opening account balances (balanced per currency, editable in UI).
+insert into public.account_balances (account, fiscal_year, currency, debit, credit, note)
+select a.id, fy.id, c.id, v.debit, v.credit, 'رصيد افتتاحي نموذجي — عدّله من هنا'
+from (values
+  ('1210101','YER',5000000,0),('12201','YER',15000000,0),('2110101','YER',0,20000000),
+  ('1210101','SAR',20000,0),('12201','SAR',80000,0),('2110101','SAR',0,100000),
+  ('1210101','USD',5000,0),('12201','USD',20000,0),('2110101','USD',0,25000)
+) as v(account_code, currency_code, debit, credit)
+join public.chart_accounts a on a.code = v.account_code
+join public.currencies c on c.code = v.currency_code
+join public.fiscal_years fy on fy.code = '2026'
+on conflict (account, fiscal_year, currency) do nothing;
+
 commit;
 

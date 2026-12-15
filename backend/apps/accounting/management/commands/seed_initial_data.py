@@ -10,8 +10,8 @@ from pathlib import Path
 
 from django.core.management.base import BaseCommand
 
-from apps.accounting.models import (ChartAccount, Currency, FiscalYear,
-                                    PaymentMethod)
+from apps.accounting.models import (AccountBalance, ChartAccount, Currency,
+                                    FiscalYear, PaymentMethod)
 
 CSV_PATH = Path(__file__).resolve().parents[2] / "chart_of_accounts.csv"
 
@@ -43,6 +43,19 @@ class Command(BaseCommand):
             PaymentMethod.objects.get_or_create(
                 code=code, defaults={"name": name, "method_type": method_type,
                                      "account": account})
+        fiscal = FiscalYear.objects.get(code="2026")
+        samples = [("1210101", "YER", 5000000, 0), ("12201", "YER", 15000000, 0),
+                   ("2110101", "YER", 0, 20000000), ("1210101", "SAR", 20000, 0),
+                   ("12201", "SAR", 80000, 0), ("2110101", "SAR", 0, 100000),
+                   ("1210101", "USD", 5000, 0), ("12201", "USD", 20000, 0),
+                   ("2110101", "USD", 0, 25000)]
+        for account_code, currency_code, debit, credit in samples:
+            AccountBalance.objects.get_or_create(
+                account=ChartAccount.objects.get(code=account_code),
+                fiscal_year=fiscal,
+                currency=Currency.objects.get(code=currency_code),
+                defaults={"debit": debit, "credit": credit,
+                          "note": "رصيد افتتاحي نموذجي — عدّله من هنا"})
         self.stdout.write(self.style.SUCCESS("Initial data ready."))
 
     def seed_chart(self):
