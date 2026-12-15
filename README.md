@@ -11,8 +11,9 @@
 | الجزء | التقنية | الحالة |
 |---|---|---|
 | الواجهة Frontend | React + Vite | ✅ منشأة |
-| الخادم Backend | Python | مخطط لاحقًا |
+| الخادم Backend | Python + Django + Django REST Framework | مخطط لاحقًا |
 | قاعدة البيانات | PostgreSQL | مخططة لاحقًا |
+| التشغيل | Docker Compose | مخطط لاحقًا |
 
 > لا يوجد كود Backend في هذا المستودع حاليًا؛ المشروع React فقط كما هو مطلوب.
 
