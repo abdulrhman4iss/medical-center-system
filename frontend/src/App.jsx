@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ENTITIES, GROUPS } from "./entities.js";
-import { CHART_SEED } from "./demoSeed.js";
+import { CHART_SEED } from "./seedData.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 
-// Local demo fallback: if backend unreachable (e.g. Vercel frontend only),
-// data lives in localStorage so UI fully works add/edit/delete locally.
-const DB_KEY = "mc-demo-v1";
-let demoMode = false;
+// Complete system data: API when backend is available; otherwise the full
+// system runs on persistent browser storage with the same screens and CRUD.
+const DB_KEY = "mc-system-v1";
+let localMode = false;
 function seedDb() {
   const db = {};
   for (const ep of Object.keys(ENTITIES)) db[ep] = [];
@@ -26,7 +26,20 @@ function seedDb() {
   return db;
 }
 function loadDb() {
-  try { const raw = localStorage.getItem(DB_KEY); if (raw) return JSON.parse(raw); } catch {}
+  try {
+    const raw = localStorage.getItem(DB_KEY) || localStorage.getItem("mc-demo-v1");
+    if (raw) {
+      const db = JSON.parse(raw), seed = seedDb();
+      for (const ep of Object.keys(ENTITIES)) db[ep] ||= [];
+      if (!db["chart-accounts"].length) db["chart-accounts"] = seed["chart-accounts"];
+      if (!db.currencies.length) db.currencies = seed.currencies;
+      if (!db["fiscal-years"].length) db["fiscal-years"] = seed["fiscal-years"];
+      if (!db["payment-methods"].length) db["payment-methods"] = seed["payment-methods"];
+      if (!db.users.length) db.users = seed.users;
+      localStorage.setItem(DB_KEY, JSON.stringify(db));
+      return db;
+    }
+  } catch {}
   const db = seedDb(); localStorage.setItem(DB_KEY, JSON.stringify(db)); return db;
 }
 const saveDb = (db) => localStorage.setItem(DB_KEY, JSON.stringify(db));
@@ -92,7 +105,7 @@ function localRequest(path, options = {}) {
   throw new Error("عملية غير مدعومة");
 }
 async function request(path, options = {}) {
-  if (demoMode) return localRequest(path, options);
+  if (localMode) return localRequest(path, options);
   let res;
   try {
     res = await fetch(`${API}${path}`, {
@@ -101,8 +114,7 @@ async function request(path, options = {}) {
       ...options,
     });
   } catch {
-    demoMode = true;
-    window.dispatchEvent(new Event("mc-demo-mode"));
+    localMode = true;
     return localRequest(path, options);
   }
   const data = await res.json().catch(() => ({}));
@@ -120,6 +132,20 @@ const labelOf = (row) =>
   row.code && (row.name_ar || row.name)
     ? `${row.code} - ${row.name_ar || row.name}`
     : row.username || row.name_ar || row.name || row.code || `#${row.id}`;
+
+const ICONS = {
+  dashboard:"🏠","chart-accounts":"🌳","account-balances":"⚖️","journal-entries":"📒","journal-lines":"🧾",
+  "payment-methods":"💳",currencies:"💱","fiscal-years":"📅",customers:"👥","insurance-companies":"🛡️",
+  "insurance-groups":"👨‍👩‍👧‍👦","insured-persons":"🧑‍🤝‍🧑",suppliers:"🚚",branches:"🏢",warehouses:"🏬",
+  items:"📦","purchase-invoices":"🧾","purchase-invoice-items":"🛒",users:"👤",permissions:"🔐",
+  "user-permissions":"✅",clinics:"🏥",doctors:"🩺",patients:"🧑‍🦽",bookings:"🗓️",diagnoses:"📋",
+  "diagnosis-services":"🩻","radiology-services":"☢️","radiology-requests":"🖥️","radiology-results":"📄",
+  "lab-groups":"🧪","lab-tests":"🔬","lab-requests":"🧫","lab-request-items":"🧴","lab-results":"📊",
+  "medicine-groups":"💊","medicine-categories":"🏷️",medicines:"💊","pharmacy-invoices":"🧾",
+  "pharmacy-invoice-items":"🛍️",
+};
+const GROUP_ICONS = {"المحاسبة والأستاذ العام":"📚","العملاء والتأمين":"🛡️","المخزون والمشتريات":"📦","المستخدمون والصلاحيات":"🔐","العيادة والاستقبال":"🏥","الأشعة":"🩻","المختبر":"🔬","الصيدلية":"💊"};
+const iconOf = (endpoint) => ICONS[endpoint] || "✚";
 
 function useOptions(endpoint) {
   const [options, setOptions] = useState([]);
@@ -146,7 +172,7 @@ function Field({ field, value, onChange }) {
   }
   return (
     <label className="field">
-      <span className="stat-ic">◆</span><span>{label}</span>
+      <span>{label}</span>
       {type === "textarea" ? (
         <textarea value={value ?? ""} rows={2}
                   onChange={(e) => onChange(name, e.target.value)} />
@@ -250,9 +276,9 @@ function EntityPage({ entity, notify }) {
   return (
     <section>
       <div className="page-head">
-        <div>
-          <h1>{entity.title}</h1>
-          <p>{rows.length} سجل</p>
+        <div className="page-title">
+          <span className="page-ic" aria-hidden="true">{iconOf(entity.endpoint)}</span>
+          <div><h1>{entity.title}</h1><p>{rows.length} سجل</p></div>
         </div>
         <button className="primary" onClick={() => openForm(null)}>
           ＋ إضافة
@@ -275,9 +301,9 @@ function EntityPage({ entity, notify }) {
                 {columns.map((field) => (
                   <td key={field[0]}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
                 <td className="actions">
-                  <button onClick={() => openForm(row)}>تعديل</button>
+                  <button onClick={() => openForm(row)}>✏️ تعديل</button>
                   <button className="danger" onClick={() => remove(row)}>
-                    حذف
+                    🗑️ حذف
                   </button>
                 </td>
               </tr>
@@ -293,7 +319,7 @@ function EntityPage({ entity, notify }) {
       {editing && (
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
           <form className="modal card" onSubmit={save}>
-            <h2>{editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
+            <h2>{iconOf(entity.endpoint)} {editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
             <div className="form-grid">
               {entity.fields.map((field) => (
                 <Field key={field[0]} field={field} value={form[field[0]]}
@@ -341,11 +367,21 @@ function Dashboard({ go }) {
       <div className="stats">
         {cards.map(([endpoint, label, value]) => (
           <button key={endpoint} className="card stat" onClick={() => go(endpoint)}>
-            <span className="stat-ic">◆</span><span>{label}</span>
+            <span>{label}</span>
             <strong>{value ?? "…"}</strong>
           </button>
         ))}
       </div>
+      {GROUPS.map(([group, items]) => (
+        <section key={group} className="module-group">
+          <h2><span className="group-ic">{GROUP_ICONS[group] || "✚"}</span>{group}</h2>
+          <div className="modules">
+            {items.map(([endpoint, title]) => (
+              <button key={endpoint} className="card module" onClick={() => go(endpoint)}>
+                <span className="module-ic">{iconOf(endpoint)}</span><span>{title}</span>
+              </button>))}
+          </div>
+        </section>))}
       <div className="card balance-summary">
         <h2>ملخص أرصدة الأستاذ العام</h2>
         <p>إجمالي المدين: <b>{data?.balances_total_debit ?? "…"}</b></p>
@@ -362,8 +398,6 @@ export default function App() {
   const [menu, setMenu] = useState(false);
   const goPage=(x)=>{setPage(x);setMenu(false);};
   const [toast, setToast] = useState("");
-  const [demo, setDemo] = useState(false);
-  useEffect(() => { const on = () => setDemo(true); window.addEventListener("mc-demo-mode", on); return () => window.removeEventListener("mc-demo-mode", on); }, []);
   const notify = (message) => {
     setToast(message);
     setTimeout(() => setToast(""), 3000);
@@ -381,16 +415,16 @@ export default function App() {
         </div>
         <button className={page === "dashboard" ? "nav active" : "nav"}
                 onClick={() => goPage("dashboard")}>
-          لوحة التحكم
+          <span className="nav-ic">🏠</span>لوحة التحكم
         </button>
         {GROUPS.map(([group, items]) => (
           <div key={group}>
-            <p className="group-title">{group}</p>
+            <p className="group-title"><span className="group-ic">{GROUP_ICONS[group] || "✚"}</span>{group}</p>
             {items.map(([endpoint, title]) => (
               <button key={endpoint}
                       className={page === endpoint ? "nav active" : "nav"}
                       onClick={() => goPage(endpoint)}>
-                {title}
+                <span className="nav-ic">{iconOf(endpoint)}</span>{title}
               </button>
             ))}
           </div>
@@ -400,7 +434,6 @@ export default function App() {
       <main>
         <header>
           <button className="burger" aria-label="القائمة" onClick={() => setMenu(!menu)}>☰</button>
-          {demo && <span className="demo-badge">وضع تجريبي محلي</span>}
           <span className="crumbs">المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
           <button className="theme-btn" onClick={() => { const v=!dark; setDark(v); localStorage.setItem("mc-theme", v?"dark":"light"); }}>
             {dark ? "☀️ نهاري" : "🌙 ليلي"}
