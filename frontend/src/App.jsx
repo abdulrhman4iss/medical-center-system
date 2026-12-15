@@ -1,13 +1,110 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ENTITIES, GROUPS } from "./entities.js";
+import { CHART_SEED } from "./demoSeed.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 
+// Local demo fallback: if backend unreachable (e.g. Vercel frontend only),
+// data lives in localStorage so UI fully works add/edit/delete locally.
+const DB_KEY = "mc-demo-v1";
+let demoMode = false;
+function seedDb() {
+  const db = {};
+  for (const ep of Object.keys(ENTITIES)) db[ep] = [];
+  db["chart-accounts"] = CHART_SEED.map((r) => ({ ...r }));
+  db["currencies"] = [
+    { id: 1, code: "YER", name_ar: "ريال يمني", name_en: "Yemeni Rial", exchange_rate: 1, is_active: true },
+    { id: 2, code: "SAR", name_ar: "ريال سعودي", name_en: "Saudi Riyal", exchange_rate: 1, is_active: true },
+    { id: 3, code: "USD", name_ar: "دولار أمريكي", name_en: "US Dollar", exchange_rate: 1, is_active: true }];
+  db["fiscal-years"] = [{ id: 1, code: "2026", name: "2026", start_date: "2026-01-01", end_date: "2026-12-31", is_closed: false, is_active: true }];
+  const byCode = (c) => db["chart-accounts"].find((a) => a.code === c)?.id ?? null;
+  db["payment-methods"] = [
+    { id: 1, code: "1", name: "صندوق", method_type: "صندوق", account: byCode("1210101"), user: null, is_active: true },
+    { id: 2, code: "2", name: "جوالي", method_type: "محفظة", account: null, user: null, is_active: true },
+    { id: 3, code: "3", name: "بنك الكريمي", method_type: "بنك", account: byCode("122"), user: null, is_active: true }];
+  db["users"] = [{ id: 1, username: "admin", first_name: "مدير", last_name: "النظام", email: "", is_staff: true, is_active: true }];
+  return db;
+}
+function loadDb() {
+  try { const raw = localStorage.getItem(DB_KEY); if (raw) return JSON.parse(raw); } catch {}
+  const db = seedDb(); localStorage.setItem(DB_KEY, JSON.stringify(db)); return db;
+}
+const saveDb = (db) => localStorage.setItem(DB_KEY, JSON.stringify(db));
+function enrich(db, endpoint, row) {
+  const out = { ...row };
+  for (const [name, , type, extra] of ENTITIES[endpoint]?.fields || []) {
+    if (type === "relation" && row[name] != null) {
+      const target = (db[extra] || []).find((r) => r.id === row[name]);
+      if (target) out[`${name}_label`] = labelOf(target);
+    }
+  }
+  if (endpoint === "chart-accounts" && row.parent != null) {
+    const parent = db["chart-accounts"].find((r) => r.id === row.parent);
+    out.level = parent ? (parent.level || 1) + 1 : row.level || 1;
+  }
+  return out;
+}
+function localRequest(path, options = {}) {
+  const db = loadDb();
+  const [pathname, query = ""] = path.split("?");
+  const parts = pathname.split("/").filter(Boolean);
+  const method = options.method || "GET";
+  if (parts[0] === "dashboard") {
+    const balances = db["account-balances"] || [];
+    return {
+      chart_accounts: db["chart-accounts"].length,
+      chart_levels: Math.max(0, ...db["chart-accounts"].map((a) => a.level || 1)),
+      account_balances: balances.length,
+      balances_total_debit: balances.reduce((s, r) => s + Number(r.debit || 0), 0),
+      balances_total_credit: balances.reduce((s, r) => s + Number(r.credit || 0), 0),
+      customers: db.customers.length, insurance_companies: db["insurance-companies"].length,
+      patients: db.patients.length, bookings: db.bookings.length,
+      doctors: db.doctors.length, medicines: db.medicines.length };
+  }
+  const endpoint = parts[0], id = parts[1] ? Number(parts[1]) : null;
+  if (!ENTITIES[endpoint]) throw new Error("غير موجود");
+  db[endpoint] ||= [];
+  if (method === "GET") {
+    const search = new URLSearchParams(query).get("search") || "";
+    let rows = db[endpoint].map((r) => enrich(db, endpoint, r));
+    if (search) rows = rows.filter((r) => JSON.stringify(r).includes(search));
+    return { results: rows };
+  }
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (method === "POST") {
+    const row = { ...body, id: Math.max(0, ...db[endpoint].map((r) => r.id)) + 1 };
+    if (!row.code && ENTITIES[endpoint].fields.some(([n]) => n === "code")) row.code = String(row.id);
+    db[endpoint].push(row); saveDb(db); return enrich(db, endpoint, row);
+  }
+  const idx = db[endpoint].findIndex((r) => r.id === id);
+  if (idx < 0) throw new Error("السجل غير موجود");
+  if (method === "PATCH") {
+    db[endpoint][idx] = { ...db[endpoint][idx], ...body, id };
+    saveDb(db); return enrich(db, endpoint, db[endpoint][idx]);
+  }
+  if (method === "DELETE") {
+    for (const [ep, ent] of Object.entries(ENTITIES))
+      for (const [name, , type, extra] of ent.fields)
+        if (type === "relation" && extra === endpoint && (db[ep] || []).some((r) => r[name] === id))
+          throw new Error("لا يمكن الحذف: السجل مرتبط بسجلات أخرى");
+    db[endpoint].splice(idx, 1); saveDb(db); return {};
+  }
+  throw new Error("عملية غير مدعومة");
+}
 async function request(path, options = {}) {
-  const res = await fetch(`${API}${path}`, {
-    headers: { "Content-Type": "application/json" },
-    ...options,
-  });
+  if (demoMode) return localRequest(path, options);
+  let res;
+  try {
+    res = await fetch(`${API}${path}`, {
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout ? AbortSignal.timeout(4000) : undefined,
+      ...options,
+    });
+  } catch {
+    demoMode = true;
+    window.dispatchEvent(new Event("mc-demo-mode"));
+    return localRequest(path, options);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     const message = Object.entries(data)
@@ -265,6 +362,8 @@ export default function App() {
   const [menu, setMenu] = useState(false);
   const goPage=(x)=>{setPage(x);setMenu(false);};
   const [toast, setToast] = useState("");
+  const [demo, setDemo] = useState(false);
+  useEffect(() => { const on = () => setDemo(true); window.addEventListener("mc-demo-mode", on); return () => window.removeEventListener("mc-demo-mode", on); }, []);
   const notify = (message) => {
     setToast(message);
     setTimeout(() => setToast(""), 3000);
@@ -301,6 +400,7 @@ export default function App() {
       <main>
         <header>
           <button className="burger" aria-label="القائمة" onClick={() => setMenu(!menu)}>☰</button>
+          {demo && <span className="demo-badge">وضع تجريبي محلي</span>}
           <span className="crumbs">المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
           <button className="theme-btn" onClick={() => { const v=!dark; setDark(v); localStorage.setItem("mc-theme", v?"dark":"light"); }}>
             {dark ? "☀️ نهاري" : "🌙 ليلي"}
