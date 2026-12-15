@@ -80,3 +80,41 @@ td{border-bottom:1px solid var(--border)}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .demo-badge{background:rgba(245,158,11,.16);color:#b45309;border:1px solid rgba(245,158,11,.4);padding:5px 12px;border-radius:999px;font-size:12px;font-weight:800;white-space:nowrap}
 .dark .demo-badge{color:#fbbf24}
+/* ===== LEGENDARY MAX — animated mesh, glass, micro-motion (light) © issa ===== */
+body{background-size:180% 180%;animation:mesh 18s ease-in-out infinite alternate}
+@keyframes mesh{0%{background-position:0% 0%}50%{background-position:90% 40%}100%{background-position:20% 100%}}
+body::before,body::after{content:"";position:fixed;border-radius:50%;filter:blur(70px);z-index:-1;opacity:.55;pointer-events:none}
+body::before{width:420px;height:420px;background:rgba(20,184,166,.35);top:-140px;inset-inline-start:-100px;animation:float 11s ease-in-out infinite alternate}
+body::after{width:360px;height:360px;background:rgba(217,164,65,.30);bottom:-150px;inset-inline-end:-80px;animation:float 13s ease-in-out infinite alternate-reverse}
+@keyframes float{to{transform:translate(50px,36px) scale(1.12)}}
+::selection{background:var(--accent2);color:#fff}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:linear-gradient(var(--accent),var(--gold));border-radius:99px}::-webkit-scrollbar-track{background:transparent}
+.hero{background:linear-gradient(125deg,#052028,#0e7c86 45%,#14b8a6 75%,#d9a441 130%);background-size:200% 200%;animation:mesh 12s ease infinite;box-shadow:0 30px 70px rgba(8,80,90,.38),inset 0 1px 0 rgba(255,255,255,.35)}
+.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(500px 220px at 80% 0%,rgba(255,255,255,.28),transparent 60%);pointer-events:none}
+.hero h1{background:linear-gradient(90deg,#fff,#b7fff4,#ffe9b8);-webkit-background-clip:text;background-clip:text;color:transparent;text-shadow:none}
+.hero-logo{font-size:17px;padding:8px 20px;background:rgba(0,0,0,.45);box-shadow:0 0 0 1px rgba(255,255,255,.25),0 8px 26px rgba(0,0,0,.35);animation:pulseGlow 3s ease-in-out infinite}
+@keyframes pulseGlow{50%{box-shadow:0 0 0 1px rgba(255,255,255,.5),0 0 28px rgba(45,212,191,.75)}}
+.hero-orb{animation:float 5s ease-in-out infinite alternate;backdrop-filter:blur(8px);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 18px 40px rgba(0,0,0,.25)}
+.logo{background:linear-gradient(140deg,#052028,var(--accent) 60%,var(--gold));box-shadow:0 14px 30px rgba(14,124,134,.45),inset 0 1px 0 rgba(255,255,255,.45);transition:transform .25s}
+.brand:hover .logo{transform:rotate(-6deg) scale(1.08)}
+.card{transition:transform .2s,box-shadow .2s,border-color .2s}
+.stat{cursor:default}.stat::after{content:"";position:absolute;width:130px;height:130px;border-radius:50%;background:radial-gradient(circle,var(--soft),transparent 70%);top:-50px;inset-inline-end:-40px;transition:transform .3s}
+.stat:hover::after{transform:scale(1.5)}
+.stat strong{background:linear-gradient(90deg,var(--accent),var(--accent2),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent}
+.stat-ic{font-size:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.6)}
+.nav{transition:all .18s}.nav:hover{padding-inline-start:18px}
+.nav.active{background:linear-gradient(90deg,var(--soft),rgba(217,164,65,.12),transparent)}
+header{box-shadow:0 18px 42px rgba(10,70,80,.16),inset 0 1px 0 rgba(255,255,255,.5)}
+button.primary{position:relative;overflow:hidden}
+button.primary::after{content:"";position:absolute;top:0;bottom:0;width:45%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.45),transparent);transform:translateX(220%) skewX(-18deg);transition:transform .55s}
+button.primary:hover::after{transform:translateX(-260%) skewX(-18deg)}
+th{background:linear-gradient(90deg,#052028,var(--accent) 70%,var(--accent2))}
+tbody tr:hover{box-shadow:inset 3px 0 0 var(--gold)}
+.badge.on i{box-shadow:0 0 0 0 rgba(22,163,74,.5);animation:ping 1.8s infinite}
+@keyframes ping{70%{box-shadow:0 0 0 7px rgba(22,163,74,0)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+.field input,.field select,.field textarea{transition:border-color .18s,box-shadow .18s,transform .18s}
+.field input:focus,.field select:focus,.field textarea:focus{transform:translateY(-1px)}
+.modal{border-radius:24px;box-shadow:0 34px 90px rgba(0,0,0,.35)}
+.toast{animation:up .25s,pulseGlow 2.5s ease-in-out infinite}
+.page-head h1{letter-spacing:-.5px}
+@media(max-width:900px){body::before,body::after{filter:blur(50px);opacity:.4}}
