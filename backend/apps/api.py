@@ -119,7 +119,7 @@ def make_serializer(model):
     meta = type("Meta", (), {
         "model": model,
         "fields": field_names + [f"{f.name}_label" for f in fk_fields] + extra,
-        "read_only_fields": ["created_at", "updated_at", "level"] + extra,
+        "read_only_fields": ["created_at", "updated_at", "level", "code", "barcode", "invoice_no", "entry_number", "reference", "program_name", "net_amount", "remaining_amount"] + extra,
     })
     def validate(self, attrs):
         instance = self.instance or model()
@@ -147,7 +147,7 @@ def make_viewset(model):
                            "عطّله بدل حذفه."}, status=409)
 
     return type(f"{model.__name__}ViewSet", (viewsets.ModelViewSet,), {
-        "queryset": model.objects.all().order_by("id"),
+        "queryset": model.objects.all().order_by("level", "code") if model.__name__ == "ChartAccount" else model.objects.all().order_by("id"),
         "destroy": destroy,
         "serializer_class": make_serializer(model),
         "filter_backends": [filters.SearchFilter, filters.OrderingFilter],

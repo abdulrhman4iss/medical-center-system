@@ -4,7 +4,7 @@ from django.db import models
 from apps.accounting.models import (ChartAccount, Customer, InsuranceCompany,
                                     Supplier)
 from apps.clinic.models import Doctor, Patient
-from apps.common import MONEY, PERCENT, Coded, TimeStamped
+from apps.common import MONEY, PERCENT, Coded, TimeStamped, next_code
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -115,6 +115,11 @@ class LabTest(Coded):
         verbose_name = "فحص مختبر"
         verbose_name_plural = "فحوصات المختبر"
 
+    def save(self, *args, **kwargs):
+        if not self.barcode:
+            self.barcode = next_code(type(self), "barcode", "BC")
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.code} - {self.name_ar}"
 
@@ -139,8 +144,7 @@ class LabRequest(Coded):
         verbose_name_plural = "طلبات الفحص"
 
     def save(self, *args, **kwargs):
-        if not self.net_amount:
-            self.net_amount = self.total_amount - self.discount
+        self.net_amount = max(self.total_amount - self.discount, 0)
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -158,6 +162,10 @@ class LabRequestItem(TimeStamped):
     class Meta:
         verbose_name = "بند طلب فحص"
         verbose_name_plural = "بنود طلبات الفحص"
+
+    def save(self, *args, **kwargs):
+        self.barcode = self.test.barcode
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.request.code} / {self.test.name_ar}"
@@ -243,6 +251,12 @@ class Medicine(Coded):
         return f"{self.code} - {self.name_ar}"
 
 
+    def save(self, *args, **kwargs):
+        if not self.barcode:
+            self.barcode = next_code(type(self), "barcode", "BC")
+        super().save(*args, **kwargs)
+
+
 class PharmacyInvoice(Coded):
     invoice_date = models.DateField(verbose_name="تاريخ الفاتورة")
     doctor = models.ForeignKey(Doctor, null=True, blank=True,
@@ -264,8 +278,7 @@ class PharmacyInvoice(Coded):
         verbose_name_plural = "فواتير الصيدلية"
 
     def save(self, *args, **kwargs):
-        if not self.net_amount:
-            self.net_amount = self.total_amount - self.discount
+        self.net_amount = max(self.total_amount - self.discount, 0)
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -284,6 +297,10 @@ class PharmacyInvoiceItem(TimeStamped):
     class Meta:
         verbose_name = "بند فاتورة صيدلية"
         verbose_name_plural = "بنود فواتير الصيدلية"
+
+    def save(self, *args, **kwargs):
+        self.barcode = self.medicine.barcode
+        super().save(*args, **kwargs)
 
     @property
     def line_total(self):

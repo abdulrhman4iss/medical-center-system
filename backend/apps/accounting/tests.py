@@ -13,7 +13,7 @@ class AssignedScopeTests(APITestCase):
         call_command("seed_initial_data")  # idempotent: no duplicates
 
     def test_seed_chart_and_payment_methods(self):
-        self.assertEqual(ChartAccount.objects.count(), 95)
+        self.assertEqual(ChartAccount.objects.count(), 99)  # 95 + level-6 balance leaves chain
         self.assertEqual(
             list(PaymentMethod.objects.order_by("code")
                  .values_list("name", flat=True)),
@@ -23,16 +23,17 @@ class AssignedScopeTests(APITestCase):
     def test_chart_add_and_edit(self):
         parent = ChartAccount.objects.get(code="12201")
         res = self.client.post("/api/chart-accounts/", {
-            "code": "1220101", "name": "بنك الكريمي", "parent": parent.id,
+            "code": "MANUAL", "name": "بنك الكريمي", "parent": parent.id,
             "nature": "مدين"}, format="json")
         self.assertEqual(res.status_code, 201, res.content)
         self.assertEqual(res.data["level"], parent.level + 1)
+        self.assertEqual(res.data["code"], "1220102")  # auto under parent, manual ignored
         res = self.client.patch(f"/api/chart-accounts/{res.data['id']}/",
                                 {"name": "بنك الكريمي - رئيسي"}, format="json")
         self.assertEqual(res.status_code, 200, res.content)
 
     def test_balance_per_currency_and_validation(self):
-        account = ChartAccount.objects.get(code="1210101")
+        account = ChartAccount.objects.get(code="2220101001")  # level 6, no seed balance
         year = self.client.get("/api/fiscal-years/").data["results"][0]
         yer = Currency.objects.get(code="YER")
         usd = Currency.objects.get(code="USD")
@@ -46,6 +47,11 @@ class AssignedScopeTests(APITestCase):
             "account": account.id, "fiscal_year": year["id"],
             "currency": yer.id, "debit": "5", "credit": "5"}, format="json")
         self.assertEqual(bad.status_code, 400)
+        level5 = ChartAccount.objects.get(code="1210101")
+        bad_level = self.client.post("/api/account-balances/", {
+            "account": level5.id, "fiscal_year": year["id"],
+            "currency": yer.id, "debit": "5", "credit": "0"}, format="json")
+        self.assertEqual(bad_level.status_code, 400)  # level 6 only
 
     def test_payment_method_with_user_number(self):
         user = get_user_model().objects.create_user("cashier1")
@@ -86,7 +92,35 @@ class AssignedScopeTests(APITestCase):
         self.assertEqual(res.status_code, 201, res.content)
         self.assertEqual(res.data["code"], "1250104")
 
+    def test_auto_codes_and_numbers(self):
+        item = self.client.post("/api/items/", {
+            "code": "MANUAL", "barcode": "MANUAL", "name_ar": "صنف اختبار"},
+            format="json")
+        self.assertEqual(item.status_code, 201, item.content)
+        self.assertNotEqual(item.data["code"], "MANUAL")
+        self.assertTrue(item.data["barcode"].startswith("BC-"))
+        supplier = self.client.post("/api/suppliers/", {"name_ar": "مورد اختبار"}, format="json")
+        invoice = self.client.post("/api/purchase-invoices/", {
+            "invoice_no": "MANUAL", "invoice_date": "2026-01-02",
+            "supplier": supplier.data["id"]}, format="json")
+        self.assertEqual(invoice.status_code, 201, invoice.content)
+        self.assertEqual(invoice.data["invoice_no"], invoice.data["code"])
+        journal = self.client.post("/api/journal-entries/", {
+            "entry_date": "2026-01-02", "reference": "MANUAL"}, format="json")
+        self.assertEqual(journal.data["reference"], journal.data["code"])
+        permission = self.client.post("/api/permissions/", {
+            "name": "صلاحية اختبار", "program_name": "manual"}, format="json")
+        self.assertNotEqual(permission.data["program_name"], "manual")
+        patient = self.client.post("/api/patients/", {"name_ar": "مريض اختبار"}, format="json")
+        booking = self.client.post("/api/bookings/", {
+            "booking_date": "2026-01-02", "patient": patient.data["id"],
+            "entry_number": 999, "amount": "1000", "discount": "100",
+            "net_amount": "1"}, format="json")
+        self.assertEqual(booking.status_code, 201, booking.content)
+        self.assertEqual(booking.data["entry_number"], 1)
+        self.assertEqual(str(booking.data["net_amount"]), "900.00")
+
     def test_dashboard(self):
         res = self.client.get("/api/dashboard/")
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res.data["chart_accounts"], 95)
+        self.assertEqual(res.data["chart_accounts"], 99)

@@ -16,6 +16,16 @@ class TimeStamped(models.Model):
         abstract = True
 
 
+def next_code(model, field, prefix):
+    import re
+    maximum = 0
+    for value in model.objects.values_list(field, flat=True):
+        match = re.search(r"(\d+)\s*$", str(value or ""))
+        if match:
+            maximum = max(maximum, int(match.group(1)))
+    return f"{prefix}-{maximum + 1:04d}"
+
+
 class Coded(TimeStamped):
     code = models.CharField(max_length=30, unique=True, blank=True,
                             verbose_name="الرمز")
@@ -27,8 +37,9 @@ class Coded(TimeStamped):
 
     def save(self, *args, **kwargs):
         if not self.code:
-            prefix = self.__class__.__name__[:3].upper()
-            last = (self.__class__.objects.order_by("-id")
-                    .values_list("id", flat=True).first() or 0)
-            self.code = f"{prefix}-{last + 1:04d}"
+            if self.__class__.__name__ == "FiscalYear" and getattr(self, "name", ""):
+                self.code = str(self.name).strip()
+            else:
+                prefix = self.__class__.__name__[:3].upper()
+                self.code = next_code(self.__class__, "code", prefix)
         super().save(*args, **kwargs)

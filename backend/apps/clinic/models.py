@@ -123,8 +123,10 @@ class Booking(Coded):
         verbose_name_plural = "الحجوزات"
 
     def save(self, *args, **kwargs):
-        if not self.net_amount:
-            self.net_amount = self.amount - self.discount
+        if not self.pk:
+            self.entry_number = Booking.objects.filter(
+                booking_date=self.booking_date).count() + 1
+        self.net_amount = max(self.amount - self.discount, 0)
         super().save(*args, **kwargs)
 
     def __str__(self):

@@ -8,7 +8,8 @@ const b = (name, label) => [name, label, "checkbox"];
 const ta = (name, label) => [name, label, "textarea"];
 const sel = (name, label, options) => [name, label, "select", options];
 const rel = (name, label, endpoint) => [name, label, "relation", endpoint];
-const code = t("code", "الرمز");
+const auto = (name, label) => [name, label, "auto"];
+const code = auto("code", "الرمز (تلقائي)");
 const active = b("is_active", "نشط");
 const contact = [t("phone", "الهاتف"), t("email", "البريد الإلكتروني"),
                  ta("address", "العنوان")];
@@ -18,13 +19,13 @@ const payType = sel("payment_type", "نوع الدفع",
                     ["نقدًا", "آجل", "تأمين", "محفظة"]);
 const totals = [n("total_amount", "الإجمالي"), n("discount", "الخصم"),
                 n("insurance_pay_rate", "نسبة دفع التأمين %"),
-                n("net_amount", "الصافي")];
+                auto("net_amount", "الصافي (تلقائي)")];
 
 export const GROUPS = [
   ["المحاسبة والأستاذ العام", [
     ["chart-accounts", "شجرة الدليل المحاسبي", [
-      t("code", "رقم الحساب"), t("name", "اسم الحساب"),
-      rel("parent", "الحساب الأب", "chart-accounts"),
+      auto("code", "رقم الحساب (تلقائي)"), t("name", "اسم الحساب"),
+      rel("parent", "الحساب الأب", "chart-accounts"), auto("level", "المستوى (تلقائي)"),
       sel("nature", "الطبيعة", ["مدين", "دائن"]), active]],
     ["account-balances", "أرصدة الحسابات بالعملات", [
       rel("account", "الحساب", "chart-accounts"),
@@ -33,19 +34,19 @@ export const GROUPS = [
       n("debit", "مدين"), n("credit", "دائن"), t("note", "ملاحظة")]],
     ["journal-entries", "القيود المحاسبية", [
       code, d("entry_date", "تاريخ القيد"), ta("description", "البيان"),
-      t("reference", "المرجع"), rel("currency", "العملة", "currencies"),
+      auto("reference", "المرجع (تلقائي)"), rel("currency", "العملة", "currencies"),
       b("is_posted", "مرحّل"), active]],
     ["journal-lines", "سطور القيود", [
       rel("entry", "القيد", "journal-entries"),
       rel("account", "الحساب", "chart-accounts"),
       n("debit", "مدين"), n("credit", "دائن"), t("note", "ملاحظة")]],
     ["payment-methods", "طرق الدفع", [
-      t("code", "رمز الدفع"), t("name", "اسم الحساب"),
+      auto("code", "رمز الدفع (تلقائي)"), t("name", "اسم الحساب"),
       sel("method_type", "نوع الحساب", ["صندوق", "محفظة", "بنك"]),
       rel("account", "حساب الأستاذ العام", "chart-accounts"),
       rel("user", "رقم المستخدم", "users"), active]],
     ["currencies", "العملات وأسعار الصرف", [
-      t("code", "رمز العملة"), t("name_ar", "الاسم بالعربي"),
+      auto("code", "رمز العملة (تلقائي)"), t("name_ar", "الاسم بالعربي"),
       t("name_en", "الاسم بالإنجليزي"), n("exchange_rate", "سعر الصرف"),
       active]],
     ["fiscal-years", "السنوات المالية", [
@@ -92,7 +93,7 @@ export const GROUPS = [
       sel("warehouse_type", "النوع",
           ["العيادة", "الصيدلية", "المختبر", "الأشعة", "عام"]), active]],
     ["items", "الأصناف والباركود", [
-      code, t("barcode", "الباركود"), t("name_ar", "اسم الصنف"),
+      code, auto("barcode", "الباركود (تلقائي)"), t("name_ar", "اسم الصنف"),
       t("name_en", "الاسم بالإنجليزي"), t("category", "التصنيف"),
       t("smallest_unit", "أصغر وحدة"), t("unit_name", "الوحدة"),
       n("unit_contains", "تحتوي على"), n("purchase_price", "سعر الشراء"),
@@ -100,7 +101,7 @@ export const GROUPS = [
       rel("warehouse", "المخزن", "warehouses"),
       rel("supplier", "المورد", "suppliers"), active]],
     ["purchase-invoices", "فواتير الشراء", [
-      code, t("invoice_no", "رقم الفاتورة"), d("invoice_date", "التاريخ"),
+      code, auto("invoice_no", "رقم الفاتورة (تلقائي)"), d("invoice_date", "التاريخ"),
       sel("payment_type", "نوع الدفع", ["نقدًا", "آجل"]),
       rel("payment_method", "طريقة الدفع", "payment-methods"),
       rel("supplier", "المورد", "suppliers"),
@@ -117,12 +118,12 @@ export const GROUPS = [
   ]],
   ["المستخدمون والصلاحيات", [
     ["users", "المستخدمون", [
-      t("username", "اسم المستخدم"), t("first_name", "الاسم الأول"),
+      auto("user_number", "رقم المستخدم (تلقائي)"), t("username", "اسم المستخدم"), t("first_name", "الاسم الأول"),
       t("last_name", "الاسم الأخير"), t("email", "البريد الإلكتروني"),
       t("password", "كلمة السر (للتغيير فقط)"),
       b("is_staff", "موظف إدارة"), active]],
     ["permissions", "الصلاحيات", [
-      code, t("name", "اسم الصلاحية"), t("program_name", "الاسم البرمجي"),
+      code, t("name", "اسم الصلاحية"), auto("program_name", "الاسم البرمجي (تلقائي)"),
       t("interface_name", "الواجهة"),
       rel("parent", "الصلاحية الأب", "permissions"), active]],
     ["user-permissions", "صلاحيات المستخدمين", [
@@ -160,10 +161,10 @@ export const GROUPS = [
       rel("customer", "العميل (آجل)", "customers"),
       rel("insurance_company", "شركة التأمين", "insurance-companies"),
       rel("payment_method", "طريقة الدفع", "payment-methods"),
-      n("entry_number", "رقم الدخول اليومي"), n("amount", "المبلغ"),
+      auto("entry_number", "رقم الدخول اليومي (تلقائي)"), n("amount", "المبلغ"),
       n("discount", "الخصم"),
       n("insurance_pay_rate", "نسبة دفع التأمين %"),
-      n("net_amount", "الصافي"),
+      auto("net_amount", "الصافي (تلقائي)"),
       sel("status", "الحالة",
           ["حجز", "عند الطبيب", "الصيدلية", "الأشعة", "المختبر",
            "استكمال", "ملغي"]),
@@ -190,7 +191,7 @@ export const GROUPS = [
       rel("service", "خدمة الأشعة", "radiology-services"),
       n("price", "السعر"), payType,
       rel("wallet_account", "حساب المحفظة", "chart-accounts"),
-      n("paid_amount", "المدفوع"), n("remaining_amount", "المتبقي"),
+      n("paid_amount", "المدفوع"), auto("remaining_amount", "المتبقي (تلقائي)"),
       sel("status", "الحالة", ["تحت الطلب", "نُفّذ", "أُلغي"]),
       rel("customer", "العميل", "customers"),
       rel("insurance_company", "شركة التأمين", "insurance-companies"),
@@ -206,7 +207,7 @@ export const GROUPS = [
       code, t("name_ar", "اسم المجموعة"), t("name_en", "الاسم بالإنجليزي"),
       t("group_type", "نوع المجموعة"), active]],
     ["lab-tests", "الفحوصات", [
-      code, t("barcode", "الباركود"), t("name_ar", "اسم الفحص"),
+      code, auto("barcode", "الباركود (تلقائي)"), t("name_ar", "اسم الفحص"),
       t("name_en", "الاسم بالإنجليزي"), n("price", "التسعيرة"),
       t("price_status", "حالة السعر"), t("sample_type", "نوع العينة"),
       ta("statement", "البيان"), ta("normal_range", "الوضع الطبيعي"),
@@ -217,7 +218,7 @@ export const GROUPS = [
       rel("patient", "المريض", "patients"), payType, ...totals, active]],
     ["lab-request-items", "بنود طلبات الفحص", [
       rel("request", "طلب الفحص", "lab-requests"),
-      rel("test", "الفحص", "lab-tests"), t("barcode", "الباركود"),
+      rel("test", "الفحص", "lab-tests"), auto("barcode", "الباركود (تلقائي)"),
       n("price", "السعر")]],
     ["lab-results", "نتائج الفحوصات", [
       rel("request", "طلب الفحص", "lab-requests"),
@@ -234,7 +235,7 @@ export const GROUPS = [
       code, t("name_ar", "اسم التصنيف"), t("name_en", "الاسم بالإنجليزي"),
       active]],
     ["medicines", "الأدوية", [
-      code, t("barcode", "الباركود"),
+      code, auto("barcode", "الباركود (تلقائي)"),
       rel("group", "المجموعة", "medicine-groups"),
       rel("category", "التصنيف", "medicine-categories"),
       t("name_ar", "اسم العلاج"), t("name_en", "الاسم بالإنجليزي"),
@@ -249,7 +250,7 @@ export const GROUPS = [
       rel("patient", "المريض", "patients"), payType, ...totals, active]],
     ["pharmacy-invoice-items", "بنود فواتير الصيدلية", [
       rel("invoice", "الفاتورة", "pharmacy-invoices"),
-      rel("medicine", "العلاج", "medicines"), t("barcode", "الباركود"),
+      rel("medicine", "العلاج", "medicines"), auto("barcode", "الباركود (تلقائي)"),
       n("quantity", "الكمية"), n("sale_price", "سعر البيع")]],
   ]],
 ];

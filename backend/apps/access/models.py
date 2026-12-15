@@ -2,7 +2,7 @@
 from django.conf import settings
 from django.db import models
 
-from apps.common import Coded, TimeStamped
+from apps.common import Coded, TimeStamped, next_code
 
 
 class AppPermission(Coded):
@@ -18,6 +18,12 @@ class AppPermission(Coded):
     class Meta(Coded.Meta):
         verbose_name = "صلاحية"
         verbose_name_plural = "الصلاحيات"
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            self.code = next_code(type(self), "code", "APP")
+        self.program_name = self.code.lower().replace("-", "_")
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} - {self.name}"

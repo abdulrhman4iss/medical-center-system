@@ -3,7 +3,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from apps.common import MONEY, PERCENT, Coded, TimeStamped
+from apps.common import MONEY, PERCENT, Coded, TimeStamped, next_code
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -12,7 +12,7 @@ CASCADE = dict(on_delete=models.CASCADE)
 class ChartAccount(TimeStamped):
     """شجرة الدليل المحاسبي — the general-ledger tree."""
     NATURE = [("مدين", "مدين"), ("دائن", "دائن")]
-    code = models.CharField(max_length=30, unique=True, verbose_name="رقم الحساب")
+    code = models.CharField(max_length=30, unique=True, blank=True, verbose_name="رقم الحساب")
     name = models.CharField(max_length=255, verbose_name="اسم الحساب")
     parent = models.ForeignKey("self", null=True, blank=True,
                                related_name="children", verbose_name="الحساب الأب",
@@ -27,8 +27,32 @@ class ChartAccount(TimeStamped):
         verbose_name = "حساب"
         verbose_name_plural = "شجرة الحسابات"
 
+    def clean(self):
+        if self.parent_id and self.parent.level >= 6:
+            raise ValidationError("لا يمكن الإضافة تحت حساب من المستوى السادس — هو آخر مستوى")
+        if self.pk and self.parent_id:
+            node = self.parent
+            while node:
+                if node.pk == self.pk:
+                    raise ValidationError("لا يمكن أن يكون الحساب أبًا لنفسه أو لأحد فروعه")
+                node = node.parent
+
     def save(self, *args, **kwargs):
+        self.clean()
         self.level = self.parent.level + 1 if self.parent else 1
+        if not self.code:
+            widths = {2: 1, 3: 1, 4: 2, 5: 2, 6: 3}
+            if not self.parent:
+                roots = [int(c) for c in ChartAccount.objects.filter(
+                    parent__isnull=True).values_list("code", flat=True) if str(c).isdigit()]
+                self.code = str(max(roots, default=0) + 1)
+            else:
+                maximum = 0
+                for code in ChartAccount.objects.filter(parent=self.parent).values_list("code", flat=True):
+                    suffix = str(code)[len(self.parent.code):]
+                    if suffix.isdigit():
+                        maximum = max(maximum, int(suffix))
+                self.code = self.parent.code + str(maximum + 1).zfill(widths.get(self.level, 2))
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -84,6 +108,8 @@ class AccountBalance(TimeStamped):
         verbose_name_plural = "أرصدة الحسابات"
 
     def clean(self):
+        if self.account_id and self.account.level != 6:
+            raise ValidationError("الأرصدة تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)")
         if self.debit and self.credit:
             raise ValidationError("لا يجوز إدخال رصيد مدين ودائن معًا للحساب نفسه.")
 
@@ -103,6 +129,12 @@ class JournalEntry(Coded):
     class Meta(Coded.Meta):
         verbose_name = "قيد محاسبي"
         verbose_name_plural = "القيود المحاسبية"
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            self.code = next_code(type(self), "code", "JOU")
+        self.reference = self.code
+        super().save(*args, **kwargs)
 
     @property
     def total_debit(self):
@@ -340,6 +372,11 @@ class Item(Coded):
         verbose_name = "صنف"
         verbose_name_plural = "الأصناف"
 
+    def save(self, *args, **kwargs):
+        if not self.barcode:
+            self.barcode = next_code(type(self), "barcode", "BC")
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.code} - {self.name_ar}"
 
@@ -372,6 +409,12 @@ class PurchaseInvoice(Coded):
     class Meta(Coded.Meta):
         verbose_name = "فاتورة شراء"
         verbose_name_plural = "فواتير الشراء"
+
+    def save(self, *args, **kwargs):
+        if not self.code:
+            self.code = next_code(type(self), "code", "PUR")
+        self.invoice_no = self.code
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} - {self.supplier.name_ar}"

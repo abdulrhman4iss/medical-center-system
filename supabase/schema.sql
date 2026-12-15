@@ -31,20 +31,27 @@ $$;
 -- customers / insurance companies take the code of their GL account.
 create or replace function public.set_entity_code()
 returns trigger language plpgsql as $$
-declare
-  account_id bigint;
-  account_code text;
+declare account_id bigint; account_code text;
 begin
+  if coalesce(current_setting('medical.seed', true), '') = 'on' then return new; end if;
   if tg_table_name in ('customers', 'insurance_companies') then
     account_id := nullif(to_jsonb(new) ->> 'account', '')::bigint;
     if account_id is not null then
       select code into account_code from public.chart_accounts where id = account_id;
       new.code := account_code;
     end if;
-  end if;
-  if new.code is null or btrim(new.code) = '' then
-    new.code := upper(substr(replace(tg_table_name, '_', ''), 1, 3))
-                || '-' || lpad(nextval('public.medical_code_seq')::text, 4, '0');
+  elsif tg_op = 'INSERT' then
+    -- Always auto-generate on insert (manual codes are ignored), except
+    -- fiscal year whose code is its year name and seeded rows with codes
+    -- already present in this file are handled by on-conflict seeds.
+    if tg_table_name = 'fiscal_years' and coalesce(btrim(to_jsonb(new) ->> 'name'), '') <> '' then
+      new.code := btrim(to_jsonb(new) ->> 'name');
+    elsif new.code is null or btrim(new.code) = '' or new.code !~ '^[A-Z]{2,5}-[0-9]+$' then
+      new.code := upper(substr(replace(tg_table_name, '_', ''), 1, 3))
+                  || '-' || lpad(nextval('public.medical_code_seq')::text, 4, '0');
+    end if;
+  else
+    new.code := old.code;  -- codes are read-only after creation
   end if;
   return new;
 end;
@@ -52,12 +59,70 @@ $$;
 
 create or replace function public.set_chart_level()
 returns trigger language plpgsql as $$
+declare parent_row public.chart_accounts%rowtype; width int; max_suffix int;
 begin
+  if coalesce(current_setting('medical.seed', true), '') = 'on' then return new; end if;
   if new.parent is null then
     new.level := 1;
+    if tg_op = 'INSERT' and (new.code is null or btrim(new.code) = '') then
+      select coalesce(max(code::int), 0) + 1 into max_suffix
+        from public.chart_accounts where parent is null and code ~ '^[0-9]+$';
+      new.code := max_suffix::text;
+    end if;
   else
-    select level + 1 into new.level from public.chart_accounts where id = new.parent;
-    new.level := coalesce(new.level, 1);
+    select * into parent_row from public.chart_accounts where id = new.parent;
+    if parent_row.level >= 6 then
+      raise exception 'لا يمكن الإضافة تحت حساب من المستوى السادس — هو آخر مستوى';
+    end if;
+    new.level := parent_row.level + 1;
+    if tg_op = 'INSERT' and (new.code is null or btrim(new.code) = ''
+        or new.code not like parent_row.code || '%') then
+      width := case new.level when 2 then 1 when 3 then 1 when 4 then 2
+                              when 5 then 2 when 6 then 3 else 2 end;
+      select coalesce(max(substring(code from length(parent_row.code) + 1)::int), 0)
+        into max_suffix from public.chart_accounts
+        where parent = new.parent
+          and substring(code from length(parent_row.code) + 1) ~ '^[0-9]+$';
+      new.code := parent_row.code || lpad((max_suffix + 1)::text, width, '0');
+    end if;
+  end if;
+  if tg_op = 'UPDATE' then new.code := old.code; end if;
+  return new;
+end;
+$$;
+
+create or replace function public.set_auto_numbers()
+returns trigger language plpgsql as $$
+begin
+  if tg_table_name in ('items', 'lab_tests', 'medicines') then
+    if tg_op = 'INSERT' and (new.barcode is null or btrim(new.barcode) = '') then
+      new.barcode := 'BC-' || lpad(nextval('public.medical_code_seq')::text, 4, '0');
+    elsif tg_op = 'UPDATE' then new.barcode := old.barcode; end if;
+  elsif tg_table_name = 'lab_request_items' then
+    select barcode into new.barcode from public.lab_tests where id = new.test;
+  elsif tg_table_name = 'pharmacy_invoice_items' then
+    select barcode into new.barcode from public.medicines where id = new.medicine;
+  elsif tg_table_name = 'purchase_invoices' then
+    new.invoice_no := new.code;
+  elsif tg_table_name = 'journal_entries' then
+    new.reference := new.code;
+  elsif tg_table_name = 'permissions' then
+    new.program_name := lower(replace(new.code, '-', '_'));
+  elsif tg_table_name = 'bookings' and tg_op = 'INSERT' then
+    select count(*) + 1 into new.entry_number from public.bookings
+      where booking_date = new.booking_date;
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function public.validate_balance_level6()
+returns trigger language plpgsql as $$
+declare account_level int;
+begin
+  select level into account_level from public.chart_accounts where id = new.account;
+  if account_level is distinct from 6 then
+    raise exception 'الأرصدة تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)';
   end if;
   return new;
 end;
@@ -66,11 +131,9 @@ $$;
 create or replace function public.set_net_amount()
 returns trigger language plpgsql as $$
 begin
-  if coalesce(new.net_amount, 0) = 0 then
-    new.net_amount := coalesce((to_jsonb(new) ->> 'amount')::numeric,
+  new.net_amount := greatest(coalesce((to_jsonb(new) ->> 'amount')::numeric,
                                (to_jsonb(new) ->> 'total_amount')::numeric, 0)
-                      - coalesce(new.discount, 0);
-  end if;
+                      - coalesce(new.discount, 0), 0);
   return new;
 end;
 $$;
@@ -104,7 +167,7 @@ create table if not exists public.users (
 -- chart-accounts (accounting.ChartAccount)
 create table if not exists public.chart_accounts (
   id bigint generated by default as identity primary key,
-  code varchar(30) unique not null,
+  code varchar(30) unique,
   name varchar(255) not null,
   parent bigint references public.chart_accounts(id) on delete restrict,
   level integer default 1 not null,
@@ -970,6 +1033,26 @@ drop trigger if exists pharmacy_invoices_set_net on public.pharmacy_invoices;
 create trigger pharmacy_invoices_set_net before insert or update on public.pharmacy_invoices for each row execute function public.set_net_amount();
 drop trigger if exists radiology_requests_set_remaining on public.radiology_requests;
 create trigger radiology_requests_set_remaining before insert or update on public.radiology_requests for each row execute function public.set_radiology_remaining();
+drop trigger if exists items_set_auto_numbers on public.items;
+create trigger items_set_auto_numbers before insert or update on public.items for each row execute function public.set_auto_numbers();
+drop trigger if exists lab_tests_set_auto_numbers on public.lab_tests;
+create trigger lab_tests_set_auto_numbers before insert or update on public.lab_tests for each row execute function public.set_auto_numbers();
+drop trigger if exists medicines_set_auto_numbers on public.medicines;
+create trigger medicines_set_auto_numbers before insert or update on public.medicines for each row execute function public.set_auto_numbers();
+drop trigger if exists lab_request_items_set_auto_numbers on public.lab_request_items;
+create trigger lab_request_items_set_auto_numbers before insert or update on public.lab_request_items for each row execute function public.set_auto_numbers();
+drop trigger if exists pharmacy_invoice_items_set_auto_numbers on public.pharmacy_invoice_items;
+create trigger pharmacy_invoice_items_set_auto_numbers before insert or update on public.pharmacy_invoice_items for each row execute function public.set_auto_numbers();
+drop trigger if exists purchase_invoices_set_auto_numbers on public.purchase_invoices;
+create trigger purchase_invoices_set_auto_numbers before insert or update on public.purchase_invoices for each row execute function public.set_auto_numbers();
+drop trigger if exists journal_entries_set_auto_numbers on public.journal_entries;
+create trigger journal_entries_set_auto_numbers before insert or update on public.journal_entries for each row execute function public.set_auto_numbers();
+drop trigger if exists permissions_set_auto_numbers on public.permissions;
+create trigger permissions_set_auto_numbers before insert or update on public.permissions for each row execute function public.set_auto_numbers();
+drop trigger if exists bookings_set_auto_numbers on public.bookings;
+create trigger bookings_set_auto_numbers before insert or update on public.bookings for each row execute function public.set_auto_numbers();
+drop trigger if exists account_balances_validate_level6 on public.account_balances;
+create trigger account_balances_validate_level6 before insert or update on public.account_balances for each row execute function public.validate_balance_level6();
 
 -- Row Level Security: enabled on every table, permissive anon/authenticated
 -- policies for development (see security note at the top).
@@ -1132,7 +1215,8 @@ create policy dev_anon_all on public.pharmacy_invoice_items for all to anon, aut
 grant select, insert, update, delete on public.pharmacy_invoice_items to anon, authenticated;
 grant usage, select on all sequences in schema public to anon, authenticated;
 
--- Seeds (idempotent): currencies, fiscal year, chart of accounts (95),
+select set_config('medical.seed', 'on', true);
+-- Seeds (idempotent): currencies, fiscal year, chart of accounts (95 + level-6 balance leaves),
 -- payment methods. Exchange rates other than YER are placeholders (1),
 -- exactly as in the Django seed command; set real rates in the UI.
 insert into public.currencies (code, name_ar, name_en, exchange_rate) values
@@ -1256,13 +1340,33 @@ update public.payment_methods
 set "user" = (select id from public.users where username = 'admin')
 where "user" is null;
 
+-- Level-6 leaf sub-accounts for opening balances (balances: level 6 only).
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1220101', 'حسابات البنوك', (select id from public.chart_accounts where code = '12201'), 5, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1210101001', 'الصندوق الرئيسي — رصيد', (select id from public.chart_accounts where code = '1210101'), 6, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1220101001', 'البنوك — رصيد', (select id from public.chart_accounts where code = '1220101'), 6, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('2110101001', 'رأس المال — رصيد', (select id from public.chart_accounts where code = '2110101'), 6, 'دائن') on conflict (code) do nothing;
+-- Move earlier sample balances from level-5 parents to their level-6 leaves.
+update public.account_balances b set account = leaf.id
+from public.chart_accounts old_account
+join public.chart_accounts leaf on leaf.parent = old_account.id and leaf.level = 6
+where b.account = old_account.id and b.note like 'رصيد افتتاحي نموذجي%'
+  and old_account.code in ('1210101', '2110101')
+  and not exists (select 1 from public.account_balances x
+                  where x.account = leaf.id and x.fiscal_year = b.fiscal_year and x.currency = b.currency);
+update public.account_balances b set account = leaf.id
+from public.chart_accounts leaf
+where leaf.code = '1220101001' and b.note like 'رصيد افتتاحي نموذجي%'
+  and b.account = (select id from public.chart_accounts where code = '12201')
+  and not exists (select 1 from public.account_balances x
+                  where x.account = leaf.id and x.fiscal_year = b.fiscal_year and x.currency = b.currency);
+
 -- Sample opening account balances (balanced per currency, editable in UI).
 insert into public.account_balances (account, fiscal_year, currency, debit, credit, note)
 select a.id, fy.id, c.id, v.debit, v.credit, 'رصيد افتتاحي نموذجي — عدّله من هنا'
 from (values
-  ('1210101','YER',5000000,0),('12201','YER',15000000,0),('2110101','YER',0,20000000),
-  ('1210101','SAR',20000,0),('12201','SAR',80000,0),('2110101','SAR',0,100000),
-  ('1210101','USD',5000,0),('12201','USD',20000,0),('2110101','USD',0,25000)
+  ('1210101001','YER',5000000,0),('1220101001','YER',15000000,0),('2110101001','YER',0,20000000),
+  ('1210101001','SAR',20000,0),('1220101001','SAR',80000,0),('2110101001','SAR',0,100000),
+  ('1210101001','USD',5000,0),('1220101001','USD',20000,0),('2110101001','USD',0,25000)
 ) as v(account_code, currency_code, debit, credit)
 join public.chart_accounts a on a.code = v.account_code
 join public.currencies c on c.code = v.currency_code

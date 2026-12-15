@@ -43,12 +43,24 @@ class Command(BaseCommand):
             PaymentMethod.objects.get_or_create(
                 code=code, defaults={"name": name, "method_type": method_type,
                                      "account": account})
+        # Level-6 leaf sub-accounts: balances live only on level 6.
+        bank_parent = ChartAccount.objects.get(code="12201")
+        if not bank_parent.children.exists():
+            ChartAccount.objects.create(name="حسابات البنوك", parent=bank_parent,
+                                        nature=bank_parent.nature)
+        for parent_code, name in [("1210101", "الصندوق الرئيسي — رصيد"),
+                                  ("1220101", "البنوك — رصيد"),
+                                  ("2110101", "رأس المال — رصيد")]:
+            parent = ChartAccount.objects.get(code=parent_code)
+            if not parent.children.exists():
+                ChartAccount.objects.create(name=name, parent=parent,
+                                            nature=parent.nature)
         fiscal = FiscalYear.objects.get(code="2026")
-        samples = [("1210101", "YER", 5000000, 0), ("12201", "YER", 15000000, 0),
-                   ("2110101", "YER", 0, 20000000), ("1210101", "SAR", 20000, 0),
-                   ("12201", "SAR", 80000, 0), ("2110101", "SAR", 0, 100000),
-                   ("1210101", "USD", 5000, 0), ("12201", "USD", 20000, 0),
-                   ("2110101", "USD", 0, 25000)]
+        samples = [("1210101001", "YER", 5000000, 0), ("1220101001", "YER", 15000000, 0),
+                   ("2110101001", "YER", 0, 20000000), ("1210101001", "SAR", 20000, 0),
+                   ("1220101001", "SAR", 80000, 0), ("2110101001", "SAR", 0, 100000),
+                   ("1210101001", "USD", 5000, 0), ("1220101001", "USD", 20000, 0),
+                   ("2110101001", "USD", 0, 25000)]
         for account_code, currency_code, debit, credit in samples:
             AccountBalance.objects.get_or_create(
                 account=ChartAccount.objects.get(code=account_code),

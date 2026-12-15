@@ -19,6 +19,15 @@ function seedDb() {
   const db = {};
   for (const ep of Object.keys(ENTITIES)) db[ep] = [];
   db["chart-accounts"] = CHART_SEED.map((r) => ({ ...r }));
+  // Level-6 leaf sub-accounts so opening balances sit only on level 6.
+  const leaf = (id, code, name, parentCode, level = 6) => { const parent = db["chart-accounts"].find((a) => a.code === parentCode);
+    return { id, code, name, parent: parent?.id ?? null, nature: parent?.nature || "مدين", level, is_active: true }; };
+  if (!db["chart-accounts"].some((a) => a.code === "1210101001")) {
+    db["chart-accounts"].push(leaf(99, "1220101", "حسابات البنوك", "12201", 5));
+    db["chart-accounts"].push(
+      leaf(96, "1210101001", "الصندوق الرئيسي — رصيد", "1210101"),
+      leaf(97, "1220101001", "البنوك — رصيد", "1220101"),
+      leaf(98, "2110101001", "رأس المال — رصيد", "2110101")); }
   db["currencies"] = [
     { id: 1, code: "YER", name_ar: "ريال يمني", name_en: "Yemeni Rial", exchange_rate: 1, is_active: true },
     { id: 2, code: "SAR", name_ar: "ريال سعودي", name_en: "Saudi Riyal", exchange_rate: 1, is_active: true },
@@ -34,9 +43,9 @@ function seedDb() {
   const bal = (id, code, currency, debit, credit) => ({ id, account: byCode(code),
     fiscal_year: 1, currency, debit, credit, note: "رصيد افتتاحي نموذجي — عدّله من هنا" });
   db["account-balances"] = [
-    bal(1,"1210101",1,5000000,0), bal(2,"12201",1,15000000,0), bal(3,"2110101",1,0,20000000),
-    bal(4,"1210101",2,20000,0), bal(5,"12201",2,80000,0), bal(6,"2110101",2,0,100000),
-    bal(7,"1210101",3,5000,0), bal(8,"12201",3,20000,0), bal(9,"2110101",3,0,25000)];
+    bal(1,"1210101001",1,5000000,0), bal(2,"1220101001",1,15000000,0), bal(3,"2110101001",1,0,20000000),
+    bal(4,"1210101001",2,20000,0), bal(5,"1220101001",2,80000,0), bal(6,"2110101001",2,0,100000),
+    bal(7,"1210101001",3,5000,0), bal(8,"1220101001",3,20000,0), bal(9,"2110101001",3,0,25000)];
   return db;
 }
 function loadDb() {
@@ -65,8 +74,41 @@ const norm = (v) => String(v ?? "").toLowerCase()
   .replace(/[ً-ٰٟ]/g, "").replace(/[إأآ]/g, "ا")
   .replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
 const matches = (row, nq) => !nq || norm(JSON.stringify(row)).includes(nq);
+// ---- Auto-generated codes/numbers (never typed by the user) ----
+const AUTO_NAMES = new Set(["code","barcode","invoice_no","entry_number","reference","program_name","net_amount","remaining_amount","level","user_number"]);
+const PREFIX = {"journal-entries":"JE","payment-methods":"PAY","currencies":"CUR","fiscal-years":"FY","customers":"CUS","insurance-companies":"INS","insurance-groups":"IGR","insured-persons":"IPR","suppliers":"SUP","branches":"BR","warehouses":"WH","items":"ITM","purchase-invoices":"PINV","permissions":"PER","clinics":"CLN","doctors":"DOC","patients":"PAT","bookings":"BKG","diagnoses":"DIA","radiology-services":"RAD","radiology-requests":"RREQ","lab-groups":"LGR","lab-tests":"LAB","lab-requests":"LREQ","medicine-groups":"MGR","medicine-categories":"MCAT","medicines":"MED","pharmacy-invoices":"PHINV"};
+function nextSeq(rows, field, prefix) {
+  let max = 0;
+  for (const r of rows || []) { const m = String(r[field] ?? "").match(/(\d+)\s*$/); if (m) max = Math.max(max, Number(m[1])); }
+  return `${prefix}-${String(max + 1).padStart(4, "0")}`;
+}
+const SEG_WIDTH = {2:1, 3:1, 4:2, 5:2, 6:3};
+function nextChartCode(rows, parent) {
+  if (!parent) { const roots = rows.filter((r) => !r.parent).map((r) => Number(r.code) || 0);
+    return String(Math.max(0, ...roots) + 1); }
+  const level = (parent.level || 1) + 1, width = SEG_WIDTH[level] || 2;
+  const siblings = rows.filter((r) => Number(r.parent) === Number(parent.id));
+  let max = 0;
+  for (const r of siblings) { const suffix = String(r.code).slice(String(parent.code).length);
+    if (/^\d+$/.test(suffix)) max = Math.max(max, Number(suffix)); }
+  return String(parent.code) + String(max + 1).padStart(width, "0");
+}
+function sortChart(rows) {
+  const byParent = new Map(), ids = new Set(rows.map((r) => r.id));
+  for (const r of rows) { const k = r.parent && ids.has(r.parent) ? r.parent : null;
+    if (!byParent.has(k)) byParent.set(k, []); byParent.get(k).push(r); }
+  const cmp = (a, b) => String(a.code).length - String(b.code).length || String(a.code).localeCompare(String(b.code), "en", {numeric:true});
+  const out = [], seen = new Set();
+  const walk = (parent) => { for (const r of (byParent.get(parent) || []).sort(cmp)) {
+    if (seen.has(r.id)) continue; seen.add(r.id); out.push(r); walk(r.id); } };
+  walk(null);
+  for (const r of [...rows].sort(cmp)) if (!seen.has(r.id)) out.push(r);
+  return out;
+}
+const orderedRows = (endpoint, rows) => endpoint === "chart-accounts" ? sortChart(rows) : rows;
 function enrich(db, endpoint, row) {
   const out = { ...row };
+  if (endpoint === "users") out.user_number = row.id;
   for (const [name, , type, extra] of ENTITIES[endpoint]?.fields || []) {
     if (type === "relation" && row[name] != null) {
       const target = (db[extra] || []).find((r) => r.id === row[name]);
@@ -92,17 +134,40 @@ function localPrepare(db, endpoint, row) {
   if (["account-balances", "journal-lines"].includes(endpoint) &&
       num("debit") > 0 && num("credit") > 0)
     throw new Error("لا يمكن أن يكون المدين والدائن معًا أكبر من صفر");
+  if (endpoint === "account-balances") {
+    const account = db["chart-accounts"].find((r) => r.id === Number(row.account));
+    if (!account || Number(account.level) !== 6)
+      throw new Error("الأرصدة تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)");
+  }
   if (endpoint === "chart-accounts") {
     const parent = db["chart-accounts"].find((r) => r.id === Number(row.parent));
+    if (parent && Number(parent.level) >= 6)
+      throw new Error("لا يمكن الإضافة تحت حساب من المستوى السادس — هو آخر مستوى");
     row.level = parent ? (parent.level || 1) + 1 : 1;
+    if (row.__new) { row.code = nextChartCode(db["chart-accounts"], parent || null);
+      if (parent && !row.nature) row.nature = parent.nature; }
   }
   if (["customers", "insurance-companies"].includes(endpoint) && row.account) {
     const account = db["chart-accounts"].find((r) => r.id === Number(row.account));
     if (account) row.code = account.code;
+  } else if (row.__new && ENTITIES[endpoint].fields.some(([n]) => n === "code")) {
+    row.code = endpoint === "fiscal-years" && row.name ? String(row.name).trim()
+      : nextSeq(db[endpoint], "code", PREFIX[endpoint] || "REC");
   }
-  if (endpoint === "bookings" && !num("net_amount"))
+  if (row.__new && ["items","lab-tests","medicines"].includes(endpoint))
+    row.barcode = nextSeq(db[endpoint], "barcode", "BC");
+  if (row.__new && endpoint === "purchase-invoices") row.invoice_no = row.code;
+  if (row.__new && endpoint === "journal-entries") row.reference = row.code;
+  if (row.__new && endpoint === "permissions") row.program_name = row.code.toLowerCase().replaceAll("-", "_");
+  if (row.__new && endpoint === "bookings")
+    row.entry_number = db.bookings.filter((r) => r.booking_date === row.booking_date).length + 1;
+  if (endpoint === "lab-request-items" && row.test)
+    row.barcode = db["lab-tests"].find((r) => r.id === Number(row.test))?.barcode || row.barcode || "";
+  if (endpoint === "pharmacy-invoice-items" && row.medicine)
+    row.barcode = db.medicines.find((r) => r.id === Number(row.medicine))?.barcode || row.barcode || "";
+  if (endpoint === "bookings")
     row.net_amount = Math.max(0, num("amount") - num("discount"));
-  if (["lab-requests", "pharmacy-invoices"].includes(endpoint) && !num("net_amount"))
+  if (["lab-requests", "pharmacy-invoices"].includes(endpoint))
     row.net_amount = Math.max(0, num("total_amount") - num("discount"));
   if (endpoint === "radiology-requests")
     row.remaining_amount = Math.max(0, num("price") - num("paid_amount"));
@@ -130,14 +195,14 @@ function localRequest(path, options = {}) {
   db[endpoint] ||= [];
   if (method === "GET") {
     const search = new URLSearchParams(query).get("search") || "";
-    let rows = db[endpoint].map((r) => enrich(db, endpoint, r));
+    let rows = orderedRows(endpoint, db[endpoint].map((r) => enrich(db, endpoint, r)));
     if (search) { const nq = norm(search); rows = rows.filter((r) => matches(r, nq)); }
     return { results: rows };
   }
   const body = options.body ? JSON.parse(options.body) : {};
   if (method === "POST") {
-    const row = localPrepare(db, endpoint, { ...body, id: Math.max(0, ...db[endpoint].map((r) => r.id)) + 1 });
-    if (!row.code && ENTITIES[endpoint].fields.some(([n]) => n === "code")) row.code = String(row.id);
+    const row = localPrepare(db, endpoint, { ...body, __new: true, id: Math.max(0, ...db[endpoint].map((r) => r.id)) + 1 });
+    delete row.__new;
     db[endpoint].push(row); saveDb(db); return enrich(db, endpoint, row);
   }
   const idx = db[endpoint].findIndex((r) => r.id === id);
@@ -221,9 +286,10 @@ async function sbRows(endpoint) {
   try { return await promise; } finally { rowsInflight.delete(endpoint); }
 }
 async function sbEnrich(endpoint, rows) {
+  if (endpoint === "users") rows = rows.map((r) => ({ ...r, user_number: r.id }));
   const relations = (ENTITIES[endpoint]?.fields || [])
     .filter(([, , type]) => type === "relation");
-  if (!relations.length || !rows.length) return rows;
+  if (!relations.length || !rows.length) return orderedRows(endpoint, rows);
   const targets = {};
   await Promise.all([...new Set(relations.map((f) => f[3]))].map(async (extra) => {
     try {
@@ -231,19 +297,19 @@ async function sbEnrich(endpoint, rows) {
       targets[extra] = new Map(targetRows.map((r) => [r.id, r]));
     } catch { targets[extra] = new Map(); }
   }));
-  return rows.map((row) => {
+  return orderedRows(endpoint, rows.map((row) => {
     const out = { ...row };
     for (const [name, , , extra] of relations) {
       const target = row[name] != null ? targets[extra]?.get(row[name]) : null;
       if (target) out[`${name}_label`] = labelOf(target);
     }
     return out;
-  });
+  }));
 }
 function sbSanitize(endpoint, body) {
   const out = {};
   for (const [name, , type] of ENTITIES[endpoint]?.fields || []) {
-    if (name === "password" || !(name in body)) continue; // never stored client-side
+    if (["password","user_number","level"].includes(name) || !(name in body)) continue;
     let value = body[name];
     if (type === "relation") value = value === "" || value == null ? null : Number(value);
     else if (type === "number") value = value === "" || value == null ? 0 : Number(value);
@@ -253,7 +319,7 @@ function sbSanitize(endpoint, body) {
     else if (value == null) value = "";
     out[name] = value;
   }
-  if (!out.code || ["customers", "insurance-companies"].includes(endpoint)) delete out.code; // DB trigger: GL code for customers/insurance
+  if (["customers", "insurance-companies"].includes(endpoint)) delete out.code; // DB trigger: GL code
   return out;
 }
 async function sbCount(endpoint) {
@@ -356,10 +422,11 @@ async function request(path, options = {}) {
 }
 
 const listOf = (data) => data.results || data;
-const labelOf = (row) =>
-  row.code && (row.name_ar || row.name)
+const labelOf = (row) => row.username
+  ? `#${row.id} - ${row.username}`
+  : row.code && (row.name_ar || row.name)
     ? `${row.code} - ${row.name_ar || row.name}`
-    : row.username || row.name_ar || row.name || row.code || `#${row.id}`;
+    : row.name_ar || row.name || row.code || `#${row.id}`;
 
 const ICONS = {
   dashboard:"🏠","chart-accounts":"🌳","account-balances":"⚖️","journal-entries":"📒","journal-lines":"🧾",
@@ -400,9 +467,15 @@ function useOptions(endpoint) {
   return options;
 }
 
-const Field = memo(function Field({ field, value, onChange }) {
+const Field = memo(function Field({ field, value, onChange, endpoint, editing }) {
   const [name, label, type, extra] = field;
-  const options = useOptions(type === "relation" ? extra : null);
+  let options = useOptions(type === "relation" ? extra : null);
+  if (extra === "chart-accounts") options = sortChart(options);
+  if (endpoint === "account-balances" && name === "account")
+    options = options.filter((o) => Number(o.level) === 6);
+  if (endpoint === "chart-accounts" && name === "parent")
+    options = options.filter((o) => Number(o.level) < 6 && o.id !== editing?.id &&
+      !(editing?.code && String(o.code).startsWith(String(editing.code))));
   if (type === "checkbox") {
     return (
       <label className="check">
@@ -412,6 +485,9 @@ const Field = memo(function Field({ field, value, onChange }) {
       </label>
     );
   }
+  if (type === "auto") return (
+    <label className="field"><span>{label}</span>
+      <input readOnly value={value ?? ""} placeholder="يُولّد تلقائيًا عند الحفظ" /></label>);
   return (
     <label className="field">
       <span>{label}</span>
@@ -445,7 +521,7 @@ const Field = memo(function Field({ field, value, onChange }) {
 });
 
 const REQUIRED = {
-  users:["username"],"chart-accounts":["code","name"],currencies:["name_ar"],
+  users:["username"],"chart-accounts":["name"],currencies:["name_ar"],
   "fiscal-years":["name","start_date","end_date"],
   "account-balances":["account","fiscal_year","currency"],
   "journal-entries":["entry_date"],"journal-lines":["entry","account"],
@@ -498,7 +574,8 @@ function EntityPage({ entity, notify }) {
     () => allRows.map((row) => ({ row, q: norm(JSON.stringify(row)) })), [allRows]);
   const rows = useMemo(() => {
     const nq = norm(debounced);
-    return nq ? indexed.filter((x) => x.q.includes(nq)).map((x) => x.row) : allRows;
+    const base = nq ? indexed.filter((x) => x.q.includes(nq)).map((x) => x.row) : allRows;
+    return orderedRows(entity.endpoint, base);
   }, [indexed, allRows, debounced]);
 
   const openForm = (row) => {
@@ -524,9 +601,60 @@ function EntityPage({ entity, notify }) {
     const body = { ...form };
     for (const [name, , type] of entity.fields) {
       if (body[name] === "") body[name] = type === "number" ? "0" : null;
-      if (name === "code" && !body[name]) delete body[name];
       if (name === "password" && !body[name]) delete body[name];
     }
+    // Auto codes/numbers: generated here (and again by DB/Django), never typed.
+    const relRows = async (ep) => optionsCache.get(ep) || pageCache.get(ep) ||
+      listOf(await request(`/${ep}/?page_size=500`).catch(() => ({results: []})));
+    if (entity.endpoint === "account-balances") {
+      const chart = await relRows("chart-accounts");
+      const account = chart.find((r) => r.id === Number(body.account));
+      if (!account || Number(account.level) !== 6) {
+        setError("الأرصدة تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)"); return; }
+    }
+    if (!editing.id) {
+      if (entity.endpoint === "chart-accounts") {
+        const parent = allRows.find((r) => r.id === Number(body.parent)) || null;
+        if (parent && Number(parent.level) >= 6) {
+          setError("لا يمكن الإضافة تحت حساب من المستوى السادس — هو آخر مستوى"); return; }
+        body.code = nextChartCode(allRows, parent);
+        body.level = parent ? Number(parent.level) + 1 : 1;
+        if (parent && !body.nature) body.nature = parent.nature;
+      } else if (entity.fields.some(([n]) => n === "code")) {
+        if (["customers","insurance-companies"].includes(entity.endpoint)) {
+          const chart = await relRows("chart-accounts");
+          body.code = chart.find((r) => r.id === Number(body.account))?.code || "";
+        } else body.code = entity.endpoint === "fiscal-years" && body.name
+          ? String(body.name).trim() : nextSeq(allRows, "code", PREFIX[entity.endpoint] || "REC");
+      }
+      if (["items","lab-tests","medicines"].includes(entity.endpoint))
+        body.barcode = nextSeq(allRows, "barcode", "BC");
+      if (entity.endpoint === "purchase-invoices") body.invoice_no = body.code;
+      if (entity.endpoint === "journal-entries") body.reference = body.code;
+      if (entity.endpoint === "permissions") body.program_name = body.code.toLowerCase().replaceAll("-", "_");
+      if (entity.endpoint === "bookings")
+        body.entry_number = allRows.filter((r) => r.booking_date === body.booking_date).length + 1;
+      if (entity.endpoint === "lab-request-items")
+        body.barcode = (await relRows("lab-tests")).find((r) => r.id === Number(body.test))?.barcode || "";
+      if (entity.endpoint === "pharmacy-invoice-items")
+        body.barcode = (await relRows("medicines")).find((r) => r.id === Number(body.medicine))?.barcode || "";
+    } else {
+      for (const name of AUTO_NAMES) if (!["net_amount","remaining_amount"].includes(name)) delete body[name];
+      if (["customers","insurance-companies"].includes(entity.endpoint)) {
+        const chart = await relRows("chart-accounts");
+        body.code = chart.find((r) => r.id === Number(body.account))?.code || editing.code;
+      }
+      if (entity.endpoint === "lab-request-items")
+        body.barcode = (await relRows("lab-tests")).find((r) => r.id === Number(body.test))?.barcode || editing.barcode || "";
+      if (entity.endpoint === "pharmacy-invoice-items")
+        body.barcode = (await relRows("medicines")).find((r) => r.id === Number(body.medicine))?.barcode || editing.barcode || "";
+    }
+    if (entity.endpoint === "bookings") body.net_amount = Math.max(0, Number(body.amount||0) - Number(body.discount||0));
+    if (["lab-requests","pharmacy-invoices"].includes(entity.endpoint))
+      body.net_amount = Math.max(0, Number(body.total_amount||0) - Number(body.discount||0));
+    if (entity.endpoint === "radiology-requests")
+      body.remaining_amount = Math.max(0, Number(body.price||0) - Number(body.paid_amount||0));
+    delete body.user_number;
     const isEdit = Boolean(editing.id);
     const prevRows = allRows, prevEditing = editing;
     const tempId = isEdit ? editing.id : -Date.now();
@@ -595,7 +723,7 @@ function EntityPage({ entity, notify }) {
         </button>
       </div>
       {entity.endpoint === "account-balances" && (
-        <div className="page-help">من هنا تدخل أرصدة الحسابات: اضغط «إضافة رصيد»، ثم اختر الحساب والسنة المالية 2026 والعملة (YER / SAR / USD)، واكتب المبلغ في «مدين» أو «دائن» فقط، ثم احفظ. الأرصدة النموذجية الموجودة قابلة للتعديل والحذف.</div>)}
+        <div className="page-help">من هنا تدخل أرصدة الحسابات: اضغط «إضافة رصيد»، ثم اختر حسابًا من المستوى السادس فقط والسنة المالية 2026 والعملة (YER / SAR / USD)، واكتب المبلغ في «مدين» أو «دائن» فقط، ثم احفظ. الأرصدة النموذجية الموجودة قابلة للتعديل والحذف.</div>)}
       {error && <div className="alert">{error}</div>}
       <input className="search" placeholder="ابحث بالرمز أو الاسم…"
              value={search} onChange={(e) => setSearch(e.target.value)} />
@@ -611,7 +739,7 @@ function EntityPage({ entity, notify }) {
             {rows.slice(0, visible).map((row) => (
               <tr key={row.id}>
                 {columns.map((field) => (
-                  <td key={field[0]}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
+                  <td key={field[0]} style={entity.endpoint === "chart-accounts" && field[0] === "name" ? {paddingInlineStart: `${8 + (Number(row.level||1)-1)*18}px`} : undefined}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
                 <td className="actions">
                   <button onClick={() => openForm(row)}>✏️ تعديل</button>
                   <button className="danger" onClick={() => remove(row)}>
@@ -641,7 +769,7 @@ function EntityPage({ entity, notify }) {
             <div className="form-grid">
               {entity.fields.map((field) => (
                 <Field key={field[0]} field={field} value={form[field[0]]}
-                       onChange={onFieldChange} />
+                       onChange={onFieldChange} endpoint={entity.endpoint} editing={editing} />
               ))}
             </div>
             <div className="modal-actions">
