@@ -49,7 +49,7 @@ function Field({ field, value, onChange }) {
   }
   return (
     <label className="field">
-      <span>{label}</span>
+      <span className="stat-ic">◆</span><span>{label}</span>
       {type === "textarea" ? (
         <textarea value={value ?? ""} rows={2}
                   onChange={(e) => onChange(name, e.target.value)} />
@@ -146,7 +146,7 @@ function EntityPage({ entity, notify }) {
   const cell = (row, [name, , type]) => {
     if (type === "relation") return row[`${name}_label`] || "—";
     const value = row[name];
-    if (typeof value === "boolean") return value ? "نعم" : "لا";
+    if (typeof value === "boolean") return value ? "نشط" : "غير نشط";
     return value ?? "—";
   };
 
@@ -176,7 +176,7 @@ function EntityPage({ entity, notify }) {
             {rows.map((row) => (
               <tr key={row.id}>
                 {columns.map((field) => (
-                  <td key={field[0]}>{String(cell(row, field))}</td>))}
+                  <td key={field[0]}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
                 <td className="actions">
                   <button onClick={() => openForm(row)}>تعديل</button>
                   <button className="danger" onClick={() => remove(row)}>
@@ -234,17 +234,17 @@ function Dashboard({ go }) {
   ];
   return (
     <section>
-      <div className="page-head">
-        <div>
-          <h1>لوحة التحكم</h1>
-          <p>نظام إدارة المركز الطبي — الأستاذ العام أولًا، وكل شيء مرتبط به</p>
-        </div>
+      <div className="hero">
+        <div><span className="hero-logo">&gt;_ issa</span>
+          <h1>لوحة تحكم المركز الطبي</h1>
+          <p>الأستاذ العام أولًا — المحاسبة والعيادة والأشعة والمختبر والصيدلية والاستقبال في نظام واحد خفيف وسريع.</p></div>
+        <div className="hero-orb">✚</div>
       </div>
       {error && <div className="alert">{error}</div>}
       <div className="stats">
         {cards.map(([endpoint, label, value]) => (
           <button key={endpoint} className="card stat" onClick={() => go(endpoint)}>
-            <span>{label}</span>
+            <span className="stat-ic">◆</span><span>{label}</span>
             <strong>{value ?? "…"}</strong>
           </button>
         ))}
@@ -261,24 +261,27 @@ function Dashboard({ go }) {
 
 export default function App() {
   const [page, setPage] = useState("dashboard");
-  const [dark, setDark] = useState(false);
+  const [dark, setDark] = useState(() => localStorage.getItem("mc-theme")==="dark");
+  const [menu, setMenu] = useState(false);
+  const goPage=(x)=>{setPage(x);setMenu(false);};
   const [toast, setToast] = useState("");
   const notify = (message) => {
     setToast(message);
     setTimeout(() => setToast(""), 3000);
   };
   return (
-    <div className={`layout ${dark ? "dark" : ""}`} dir="rtl">
+    <div className={`layout ${dark ? "dark" : ""} ${menu ? "menu-open" : ""}`} dir="rtl">
+      <div className="scrim" onClick={() => setMenu(false)} />
       <aside>
         <div className="brand">
-          <span className="logo">م</span>
+          <span className="logo">&gt;_</span>
           <div>
             <b>المركز الطبي</b>
-            <small>نظام الإدارة المتكامل</small>
+            <small className="issa">&gt;_ issa</small>
           </div>
         </div>
         <button className={page === "dashboard" ? "nav active" : "nav"}
-                onClick={() => setPage("dashboard")}>
+                onClick={() => goPage("dashboard")}>
           لوحة التحكم
         </button>
         {GROUPS.map(([group, items]) => (
@@ -287,7 +290,7 @@ export default function App() {
             {items.map(([endpoint, title]) => (
               <button key={endpoint}
                       className={page === endpoint ? "nav active" : "nav"}
-                      onClick={() => setPage(endpoint)}>
+                      onClick={() => goPage(endpoint)}>
                 {title}
               </button>
             ))}
@@ -297,13 +300,14 @@ export default function App() {
       </aside>
       <main>
         <header>
-          <span>المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
-          <button onClick={() => setDark(!dark)}>
-            {dark ? "الوضع النهاري" : "الوضع الليلي"}
+          <button className="burger" aria-label="القائمة" onClick={() => setMenu(!menu)}>☰</button>
+          <span className="crumbs">المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
+          <button className="theme-btn" onClick={() => { const v=!dark; setDark(v); localStorage.setItem("mc-theme", v?"dark":"light"); }}>
+            {dark ? "☀️ نهاري" : "🌙 ليلي"}
           </button>
         </header>
         {page === "dashboard"
-          ? <Dashboard go={setPage} />
+          ? <Dashboard go={goPage} />
           : <EntityPage key={page} entity={ENTITIES[page]} notify={notify} />}
       </main>
       {toast && <div className="toast">{toast}</div>}
