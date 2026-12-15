@@ -1,0 +1,64 @@
+"""Idempotent initial data: chart of accounts first, then the rest.
+
+Safe to run repeatedly — existing rows are never duplicated or overwritten.
+Exchange rates other than YER are placeholders (1) for the accountant to
+set from the currencies screen; they are not real market rates.
+"""
+import csv
+from datetime import date
+from pathlib import Path
+
+from django.core.management.base import BaseCommand
+
+from apps.accounting.models import (ChartAccount, Currency, FiscalYear,
+                                    PaymentMethod)
+
+CSV_PATH = Path(__file__).resolve().parents[2] / "chart_of_accounts.csv"
+
+
+class Command(BaseCommand):
+    help = "Seed chart of accounts, currencies, fiscal year, payment methods"
+
+    def handle(self, *args, **options):
+        created = self.seed_chart()
+        self.stdout.write(f"Chart of accounts: {created} created, "
+                          f"{ChartAccount.objects.count()} total")
+        for code, name_ar, name_en in [
+                ("YER", "ريال يمني", "Yemeni Rial"),
+                ("SAR", "ريال سعودي", "Saudi Riyal"),
+                ("USD", "دولار أمريكي", "US Dollar")]:
+            Currency.objects.get_or_create(
+                code=code, defaults={"name_ar": name_ar, "name_en": name_en,
+                                     "exchange_rate": 1})
+        FiscalYear.objects.get_or_create(
+            code="2026", defaults={"name": "2026",
+                                   "start_date": date(2026, 1, 1),
+                                   "end_date": date(2026, 12, 31)})
+        cash = ChartAccount.objects.filter(code="1210101").first()
+        bank = ChartAccount.objects.filter(code="122").first()
+        for code, name, method_type, account in [
+                ("1", "صندوق", "صندوق", cash),
+                ("2", "جوالي", "محفظة", None),
+                ("3", "بنك الكريمي", "بنك", bank)]:
+            PaymentMethod.objects.get_or_create(
+                code=code, defaults={"name": name, "method_type": method_type,
+                                     "account": account})
+        self.stdout.write(self.style.SUCCESS("Initial data ready."))
+
+    def seed_chart(self):
+        rows = list(csv.DictReader(CSV_PATH.open(encoding="utf-8-sig")))
+        by_code = {a.code: a for a in ChartAccount.objects.all()}
+        created = 0
+        # Parents before children: sort by level.
+        for row in sorted(rows, key=lambda r: int(r["level"])):
+            code = row["code"].strip()
+            if code in by_code:
+                continue
+            parent_code = row["parent_code"].strip()
+            parent = by_code.get(parent_code) if parent_code != "0" else None
+            account = ChartAccount.objects.create(
+                code=code, name=row["name"].strip(), parent=parent,
+                nature=row["nature"].strip())
+            by_code[code] = account
+            created += 1
+        return created

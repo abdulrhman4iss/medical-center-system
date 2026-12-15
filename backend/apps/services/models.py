@@ -1,0 +1,288 @@
+"""Radiology, laboratory, pharmacy."""
+from django.db import models
+
+from apps.accounting.models import (ChartAccount, Customer, InsuranceCompany,
+                                    Supplier)
+from apps.clinic.models import Doctor, Patient
+from apps.common import MONEY, PERCENT, Coded, TimeStamped
+
+PROTECT = dict(on_delete=models.PROTECT)
+CASCADE = dict(on_delete=models.CASCADE)
+PAYMENT = [("نقدًا", "نقدًا"), ("آجل", "آجل"), ("تأمين", "تأمين"), ("محفظة", "محفظة")]
+
+
+# ---------- Radiology ----------
+class RadiologyService(Coded):
+    name_ar = models.CharField(max_length=255, verbose_name="اسم خدمة الأشعة")
+    device_type = models.CharField(max_length=150, blank=True, verbose_name="نوع الجهاز")
+    price = models.DecimalField(verbose_name="السعر", **MONEY)
+
+    class Meta(Coded.Meta):
+        verbose_name = "خدمة أشعة"
+        verbose_name_plural = "خدمات الأشعة"
+
+    def __str__(self):
+        return f"{self.code} - {self.name_ar}"
+
+
+class RadiologyRequest(Coded):
+    STATUS = [(s, s) for s in ["تحت الطلب", "نُفّذ", "أُلغي"]]
+    request_date = models.DateField(verbose_name="تاريخ الطلب")
+    doctor = models.ForeignKey(Doctor, null=True, blank=True,
+                               related_name="radiology_requests",
+                               verbose_name="الطبيب الطالب", **PROTECT)
+    patient = models.ForeignKey(Patient, related_name="radiology_requests",
+                                verbose_name="المريض", **PROTECT)
+    service = models.ForeignKey(RadiologyService, related_name="requests",
+                                verbose_name="خدمة الأشعة", **PROTECT)
+    price = models.DecimalField(verbose_name="السعر", **MONEY)
+    payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
+                                    verbose_name="نوع الدفع")
+    wallet_account = models.ForeignKey(ChartAccount, null=True, blank=True,
+                                       related_name="radiology_requests",
+                                       verbose_name="حساب المحفظة", **PROTECT)
+    paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
+    remaining_amount = models.DecimalField(verbose_name="المتبقي", **MONEY)
+    status = models.CharField(max_length=20, choices=STATUS, default="تحت الطلب",
+                              verbose_name="الحالة")
+    customer = models.ForeignKey(Customer, null=True, blank=True,
+                                 related_name="radiology_requests",
+                                 verbose_name="العميل", **PROTECT)
+    insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
+                                          related_name="radiology_requests",
+                                          verbose_name="شركة التأمين", **PROTECT)
+    notes = models.TextField(blank=True, verbose_name="ملاحظات")
+
+    class Meta(Coded.Meta):
+        verbose_name = "طلب أشعة"
+        verbose_name_plural = "طلبات الأشعة"
+
+    def save(self, *args, **kwargs):
+        self.remaining_amount = max(self.price - self.paid_amount, 0)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.code} - {self.patient.name_ar}"
+
+
+class RadiologyResult(TimeStamped):
+    request = models.ForeignKey(RadiologyRequest, related_name="results",
+                                verbose_name="طلب الأشعة", **CASCADE)
+    result = models.TextField(verbose_name="النتيجة")
+    executed_doctor = models.ForeignKey(Doctor, null=True, blank=True,
+                                        related_name="radiology_results",
+                                        verbose_name="الطبيب المنفذ", **PROTECT)
+    result_date = models.DateField(verbose_name="تاريخ النتيجة")
+
+    class Meta:
+        verbose_name = "نتيجة أشعة"
+        verbose_name_plural = "نتائج الأشعة"
+
+    def __str__(self):
+        return f"{self.request.code} - نتيجة"
+
+
+# ---------- Laboratory ----------
+class LabGroup(Coded):
+    name_ar = models.CharField(max_length=255, verbose_name="اسم مجموعة الفحوصات")
+    name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+
+    class Meta(Coded.Meta):
+        verbose_name = "مجموعة فحوصات"
+        verbose_name_plural = "مجموعات الفحوصات"
+
+    def __str__(self):
+        return f"{self.code} - {self.name_ar}"
+
+
+class LabTest(Coded):
+    barcode = models.CharField(max_length=60, unique=True, blank=True,
+                               verbose_name="الباركود")
+    name_ar = models.CharField(max_length=255, verbose_name="اسم الفحص")
+    name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+    price = models.DecimalField(verbose_name="التسعيرة", **MONEY)
+    sample_type = models.CharField(max_length=150, blank=True, verbose_name="نوع العينة")
+    normal_range = models.TextField(blank=True, verbose_name="الوضع الطبيعي")
+    group = models.ForeignKey(LabGroup, null=True, blank=True,
+                              related_name="tests", verbose_name="المجموعة",
+                              **PROTECT)
+
+    class Meta(Coded.Meta):
+        verbose_name = "فحص مختبر"
+        verbose_name_plural = "فحوصات المختبر"
+
+    def __str__(self):
+        return f"{self.code} - {self.name_ar}"
+
+
+class LabRequest(Coded):
+    request_date = models.DateField(verbose_name="تاريخ الطلب")
+    doctor = models.ForeignKey(Doctor, null=True, blank=True,
+                               related_name="lab_requests",
+                               verbose_name="الطبيب الطالب", **PROTECT)
+    patient = models.ForeignKey(Patient, related_name="lab_requests",
+                                verbose_name="المريض", **PROTECT)
+    payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
+                                    verbose_name="نوع الدفع")
+    total_amount = models.DecimalField(verbose_name="الإجمالي", **MONEY)
+    discount = models.DecimalField(verbose_name="الخصم", **MONEY)
+    insurance_pay_rate = models.DecimalField(
+        verbose_name="نسبة دفع التأمين %", **PERCENT)
+    net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
+
+    class Meta(Coded.Meta):
+        verbose_name = "طلب فحص"
+        verbose_name_plural = "طلبات الفحص"
+
+    def save(self, *args, **kwargs):
+        if not self.net_amount:
+            self.net_amount = self.total_amount - self.discount
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.code} - {self.patient.name_ar}"
+
+
+class LabRequestItem(TimeStamped):
+    request = models.ForeignKey(LabRequest, related_name="items",
+                                verbose_name="طلب الفحص", **CASCADE)
+    test = models.ForeignKey(LabTest, related_name="request_items",
+                             verbose_name="الفحص", **PROTECT)
+    barcode = models.CharField(max_length=60, blank=True, verbose_name="الباركود")
+    price = models.DecimalField(verbose_name="السعر", **MONEY)
+
+    class Meta:
+        verbose_name = "بند طلب فحص"
+        verbose_name_plural = "بنود طلبات الفحص"
+
+    def __str__(self):
+        return f"{self.request.code} / {self.test.name_ar}"
+
+
+class LabResult(TimeStamped):
+    request = models.ForeignKey(LabRequest, related_name="results",
+                                verbose_name="طلب الفحص", **CASCADE)
+    test = models.ForeignKey(LabTest, related_name="results",
+                             verbose_name="الفحص", **PROTECT)
+    result = models.TextField(blank=True, verbose_name="النتيجة")
+    normal_range = models.TextField(blank=True, verbose_name="الوضع الطبيعي")
+    executed_doctor = models.ForeignKey(Doctor, null=True, blank=True,
+                                        related_name="lab_results",
+                                        verbose_name="الطبيب المنفذ", **PROTECT)
+    result_date = models.DateField(verbose_name="تاريخ النتيجة")
+
+    class Meta:
+        verbose_name = "نتيجة فحص"
+        verbose_name_plural = "نتائج الفحوصات"
+
+    def __str__(self):
+        return f"{self.request.code} / {self.test.name_ar}"
+
+
+# ---------- Pharmacy ----------
+class MedicineGroup(Coded):
+    name_ar = models.CharField(max_length=255, verbose_name="اسم مجموعة العلاجات")
+    name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+
+    class Meta(Coded.Meta):
+        verbose_name = "مجموعة علاجات"
+        verbose_name_plural = "مجموعات العلاجات"
+
+    def __str__(self):
+        return f"{self.code} - {self.name_ar}"
+
+
+class MedicineCategory(Coded):
+    name_ar = models.CharField(max_length=255, verbose_name="اسم التصنيف")
+    name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+
+    class Meta(Coded.Meta):
+        verbose_name = "تصنيف علاج"
+        verbose_name_plural = "تصنيفات العلاجات"
+
+    def __str__(self):
+        return f"{self.code} - {self.name_ar}"
+
+
+class Medicine(Coded):
+    barcode = models.CharField(max_length=60, unique=True, blank=True,
+                               verbose_name="الباركود")
+    group = models.ForeignKey(MedicineGroup, null=True, blank=True,
+                              related_name="medicines", verbose_name="المجموعة",
+                              **PROTECT)
+    category = models.ForeignKey(MedicineCategory, null=True, blank=True,
+                                 related_name="medicines", verbose_name="التصنيف",
+                                 **PROTECT)
+    name_ar = models.CharField(max_length=255, verbose_name="اسم العلاج")
+    name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+    dosage_form = models.CharField(max_length=100, blank=True,
+                                   verbose_name="الشكل الدوائي")
+    concentration = models.CharField(max_length=100, blank=True,
+                                     verbose_name="التركيز")
+    smallest_unit = models.CharField(max_length=50, default="شريط",
+                                     verbose_name="أصغر وحدة")
+    unit_name = models.CharField(max_length=50, default="باكت", verbose_name="الوحدة")
+    unit_contains = models.PositiveIntegerField(default=1, verbose_name="تحتوي على")
+    purchase_price = models.DecimalField(verbose_name="سعر الشراء", **MONEY)
+    sale_price = models.DecimalField(verbose_name="سعر البيع", **MONEY)
+    quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
+    supplier = models.ForeignKey(Supplier, null=True, blank=True,
+                                 related_name="medicines", verbose_name="المورد",
+                                 **PROTECT)
+
+    class Meta(Coded.Meta):
+        verbose_name = "علاج"
+        verbose_name_plural = "الأدوية"
+
+    def __str__(self):
+        return f"{self.code} - {self.name_ar}"
+
+
+class PharmacyInvoice(Coded):
+    invoice_date = models.DateField(verbose_name="تاريخ الفاتورة")
+    doctor = models.ForeignKey(Doctor, null=True, blank=True,
+                               related_name="pharmacy_invoices",
+                               verbose_name="الطبيب", **PROTECT)
+    patient = models.ForeignKey(Patient, null=True, blank=True,
+                                related_name="pharmacy_invoices",
+                                verbose_name="المريض", **PROTECT)
+    payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
+                                    verbose_name="نوع الدفع")
+    total_amount = models.DecimalField(verbose_name="الإجمالي", **MONEY)
+    discount = models.DecimalField(verbose_name="الخصم", **MONEY)
+    insurance_pay_rate = models.DecimalField(
+        verbose_name="نسبة دفع التأمين %", **PERCENT)
+    net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
+
+    class Meta(Coded.Meta):
+        verbose_name = "فاتورة صيدلية"
+        verbose_name_plural = "فواتير الصيدلية"
+
+    def save(self, *args, **kwargs):
+        if not self.net_amount:
+            self.net_amount = self.total_amount - self.discount
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.code
+
+
+class PharmacyInvoiceItem(TimeStamped):
+    invoice = models.ForeignKey(PharmacyInvoice, related_name="items",
+                                verbose_name="الفاتورة", **CASCADE)
+    medicine = models.ForeignKey(Medicine, related_name="invoice_items",
+                                 verbose_name="العلاج", **PROTECT)
+    barcode = models.CharField(max_length=60, blank=True, verbose_name="الباركود")
+    quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
+    sale_price = models.DecimalField(verbose_name="سعر البيع", **MONEY)
+
+    class Meta:
+        verbose_name = "بند فاتورة صيدلية"
+        verbose_name_plural = "بنود فواتير الصيدلية"
+
+    @property
+    def line_total(self):
+        return self.quantity * self.sale_price
+
+    def __str__(self):
+        return f"{self.invoice.code} / {self.medicine.name_ar}"
