@@ -30,6 +30,7 @@ class Doctor(Coded):
     gender = models.CharField(max_length=10, choices=GENDER, blank=True,
                               verbose_name="الجنس")
     nationality = models.CharField(max_length=100, blank=True, verbose_name="الجنسية")
+    country = models.CharField(max_length=100, blank=True, verbose_name="الدولة")
     address = models.TextField(blank=True, verbose_name="العنوان")
     specialty = models.CharField(max_length=150, blank=True, verbose_name="التخصص")
     email = models.EmailField(blank=True, verbose_name="البريد الإلكتروني")
@@ -88,6 +89,7 @@ class Booking(Coded):
     STATUS = [(s, s) for s in
               ["حجز", "عند الطبيب", "الصيدلية", "الأشعة", "المختبر", "استكمال", "ملغي"]]
     booking_date = models.DateField(verbose_name="تاريخ الحجز")
+    booking_time = models.TimeField(null=True, blank=True, verbose_name="وقت الحجز")
     clinic = models.ForeignKey(Clinic, null=True, blank=True,
                                related_name="bookings", verbose_name="العيادة",
                                **PROTECT)
@@ -96,6 +98,12 @@ class Booking(Coded):
                                **PROTECT)
     patient = models.ForeignKey(Patient, related_name="bookings",
                                 verbose_name="المريض", **PROTECT)
+    customer = models.ForeignKey("accounting.Customer", null=True, blank=True,
+                                 related_name="bookings", verbose_name="العميل (آجل)", **PROTECT)
+    insurance_company = models.ForeignKey("accounting.InsuranceCompany", null=True, blank=True,
+                                          related_name="bookings", verbose_name="شركة التأمين", **PROTECT)
+    payment_method = models.ForeignKey("accounting.PaymentMethod", null=True, blank=True,
+                                       related_name="bookings", verbose_name="طريقة الدفع", **PROTECT)
     payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
                                     verbose_name="نوع الدفع")
     entry_number = models.PositiveIntegerField(default=1,

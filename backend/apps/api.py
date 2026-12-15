@@ -6,6 +6,7 @@ also expose a read-only ``<field>_label`` for display in tables.
 """
 from django.contrib.auth import get_user_model
 from django.db import models
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import ProtectedError
 from rest_framework import filters, mixins, serializers, viewsets
 from rest_framework.decorators import api_view
@@ -120,8 +121,18 @@ def make_serializer(model):
         "fields": field_names + [f"{f.name}_label" for f in fk_fields] + extra,
         "read_only_fields": ["created_at", "updated_at", "level"] + extra,
     })
+    def validate(self, attrs):
+        instance = self.instance or model()
+        for key, value in attrs.items():
+            setattr(instance, key, value)
+        try:
+            instance.clean()
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.messages)
+        return attrs
     return type(f"{model.__name__}Serializer",
-                (serializers.ModelSerializer,), {**labels, "Meta": meta})
+                (serializers.ModelSerializer,),
+                {**labels, "Meta": meta, "validate": validate})
 
 
 def make_viewset(model):

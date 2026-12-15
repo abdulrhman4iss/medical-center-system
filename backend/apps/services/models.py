@@ -14,6 +14,7 @@ PAYMENT = [("نقدًا", "نقدًا"), ("آجل", "آجل"), ("تأمين", "�
 # ---------- Radiology ----------
 class RadiologyService(Coded):
     name_ar = models.CharField(max_length=255, verbose_name="اسم خدمة الأشعة")
+    name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
     device_type = models.CharField(max_length=150, blank=True, verbose_name="نوع الجهاز")
     price = models.DecimalField(verbose_name="السعر", **MONEY)
 
@@ -86,6 +87,7 @@ class RadiologyResult(TimeStamped):
 class LabGroup(Coded):
     name_ar = models.CharField(max_length=255, verbose_name="اسم مجموعة الفحوصات")
     name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+    group_type = models.CharField(max_length=100, blank=True, verbose_name="نوع المجموعة")
 
     class Meta(Coded.Meta):
         verbose_name = "مجموعة فحوصات"
@@ -101,7 +103,9 @@ class LabTest(Coded):
     name_ar = models.CharField(max_length=255, verbose_name="اسم الفحص")
     name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
     price = models.DecimalField(verbose_name="التسعيرة", **MONEY)
+    price_status = models.CharField(max_length=50, blank=True, verbose_name="حالة السعر")
     sample_type = models.CharField(max_length=150, blank=True, verbose_name="نوع العينة")
+    statement = models.TextField(blank=True, verbose_name="البيان")
     normal_range = models.TextField(blank=True, verbose_name="الوضع الطبيعي")
     group = models.ForeignKey(LabGroup, null=True, blank=True,
                               related_name="tests", verbose_name="المجموعة",
@@ -183,6 +187,7 @@ class LabResult(TimeStamped):
 class MedicineGroup(Coded):
     name_ar = models.CharField(max_length=255, verbose_name="اسم مجموعة العلاجات")
     name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
+    group_type = models.CharField(max_length=100, blank=True, verbose_name="نوع المجموعة")
 
     class Meta(Coded.Meta):
         verbose_name = "مجموعة علاجات"

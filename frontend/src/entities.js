@@ -140,7 +140,7 @@ export const GROUPS = [
       t("specialty", "التخصص"), t("qualification", "المؤهل"),
       n("experience_years", "سنوات الخبرة"),
       rel("clinic", "العيادة", "clinics"), d("birth_date", "تاريخ الميلاد"),
-      sel("gender", "الجنس", ["ذكر", "أنثى"]), t("nationality", "الجنسية"),
+      sel("gender", "الجنس", ["ذكر", "أنثى"]), t("nationality", "الجنسية"), t("country", "الدولة"),
       ...contact, active]],
     ["patients", "المرضى", [
       code, t("name_ar", "اسم المريض"), t("name_en", "الاسم بالإنجليزي"),
@@ -153,10 +153,13 @@ export const GROUPS = [
       t("emergency_phone", "هاتف جهة اتصال أخرى"),
       t("emergency_relation", "الصلة"), ...contact, active]],
     ["bookings", "الاستقبال والحجز", [
-      code, d("booking_date", "تاريخ الحجز"),
+      code, d("booking_date", "تاريخ الحجز"), t("booking_time", "وقت الحجز"),
       rel("clinic", "العيادة", "clinics"),
       rel("doctor", "الطبيب", "doctors"),
       rel("patient", "المريض", "patients"), payType,
+      rel("customer", "العميل (آجل)", "customers"),
+      rel("insurance_company", "شركة التأمين", "insurance-companies"),
+      rel("payment_method", "طريقة الدفع", "payment-methods"),
       n("entry_number", "رقم الدخول اليومي"), n("amount", "المبلغ"),
       n("discount", "الخصم"),
       n("insurance_pay_rate", "نسبة دفع التأمين %"),
@@ -178,7 +181,7 @@ export const GROUPS = [
   ]],
   ["الأشعة", [
     ["radiology-services", "خدمات الأشعة", [
-      code, t("name_ar", "اسم الخدمة"), t("device_type", "نوع الجهاز"),
+      code, t("name_ar", "اسم الخدمة"), t("name_en", "الاسم بالإنجليزي"), t("device_type", "نوع الجهاز"),
       n("price", "السعر"), active]],
     ["radiology-requests", "طلبات الأشعة", [
       code, d("request_date", "تاريخ الطلب"),
@@ -201,11 +204,12 @@ export const GROUPS = [
   ["المختبر", [
     ["lab-groups", "مجموعات الفحوصات", [
       code, t("name_ar", "اسم المجموعة"), t("name_en", "الاسم بالإنجليزي"),
-      active]],
+      t("group_type", "نوع المجموعة"), active]],
     ["lab-tests", "الفحوصات", [
       code, t("barcode", "الباركود"), t("name_ar", "اسم الفحص"),
       t("name_en", "الاسم بالإنجليزي"), n("price", "التسعيرة"),
-      t("sample_type", "نوع العينة"), ta("normal_range", "الوضع الطبيعي"),
+      t("price_status", "حالة السعر"), t("sample_type", "نوع العينة"),
+      ta("statement", "البيان"), ta("normal_range", "الوضع الطبيعي"),
       rel("group", "المجموعة", "lab-groups"), active]],
     ["lab-requests", "طلبات الفحص", [
       code, d("request_date", "تاريخ الطلب"),
@@ -225,7 +229,7 @@ export const GROUPS = [
   ["الصيدلية", [
     ["medicine-groups", "مجموعات العلاجات", [
       code, t("name_ar", "اسم المجموعة"), t("name_en", "الاسم بالإنجليزي"),
-      active]],
+      t("group_type", "نوع المجموعة"), active]],
     ["medicine-categories", "تصنيفات العلاجات", [
       code, t("name_ar", "اسم التصنيف"), t("name_en", "الاسم بالإنجليزي"),
       active]],
