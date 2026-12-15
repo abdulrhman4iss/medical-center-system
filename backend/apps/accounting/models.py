@@ -184,7 +184,7 @@ class Customer(Coded):
         verbose_name_plural = "العملاء"
 
     def save(self, *args, **kwargs):
-        if not self.code and self.account_id:
+        if self.account_id:
             self.code = self.account.code
         super().save(*args, **kwargs)
 
@@ -212,7 +212,7 @@ class InsuranceCompany(Coded):
         verbose_name_plural = "شركات التأمين"
 
     def save(self, *args, **kwargs):
-        if not self.code and self.account_id:
+        if self.account_id:
             self.code = self.account.code
         super().save(*args, **kwargs)
 

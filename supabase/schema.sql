@@ -35,18 +35,16 @@ declare
   account_id bigint;
   account_code text;
 begin
+  if tg_table_name in ('customers', 'insurance_companies') then
+    account_id := nullif(to_jsonb(new) ->> 'account', '')::bigint;
+    if account_id is not null then
+      select code into account_code from public.chart_accounts where id = account_id;
+      new.code := account_code;
+    end if;
+  end if;
   if new.code is null or btrim(new.code) = '' then
-    if tg_table_name in ('customers', 'insurance_companies') then
-      account_id := nullif(to_jsonb(new) ->> 'account', '')::bigint;
-      if account_id is not null then
-        select code into account_code from public.chart_accounts where id = account_id;
-        new.code := account_code;
-      end if;
-    end if;
-    if new.code is null or btrim(new.code) = '' then
-      new.code := upper(substr(replace(tg_table_name, '_', ''), 1, 3))
-                  || '-' || lpad(nextval('public.medical_code_seq')::text, 4, '0');
-    end if;
+    new.code := upper(substr(replace(tg_table_name, '_', ''), 1, 3))
+                || '-' || lpad(nextval('public.medical_code_seq')::text, 4, '0');
   end if;
   return new;
 end;
@@ -1249,6 +1247,14 @@ insert into public.payment_methods (code, name, method_type, account) values
   ('2', 'جوالي', 'محفظة', null),
   ('3', 'بنك الكريمي', 'بنك', (select id from public.chart_accounts where code = '122'))
 on conflict (code) do nothing;
+
+insert into public.users (username, first_name, last_name, is_active, is_staff)
+values ('admin', 'مدير', 'النظام', true, true)
+on conflict (username) do nothing;
+
+update public.payment_methods
+set "user" = (select id from public.users where username = 'admin')
+where "user" is null;
 
 commit;
 

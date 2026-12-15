@@ -49,6 +49,11 @@ function loadDb() {
   const db = seedDb(); localStorage.setItem(DB_KEY, JSON.stringify(db)); return db;
 }
 const saveDb = (db) => localStorage.setItem(DB_KEY, JSON.stringify(db));
+// Arabic-tolerant search: hamza/taa-marbuta/alef-maqsura/diacritics/case.
+const norm = (v) => String(v ?? "").toLowerCase()
+  .replace(/[ً-ٰٟ]/g, "").replace(/[إأآ]/g, "ا")
+  .replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
+const matches = (row, q) => !q || norm(JSON.stringify(row)).includes(norm(q));
 function enrich(db, endpoint, row) {
   const out = { ...row };
   for (const [name, , type, extra] of ENTITIES[endpoint]?.fields || []) {
@@ -62,6 +67,35 @@ function enrich(db, endpoint, row) {
     out.level = parent ? (parent.level || 1) + 1 : row.level || 1;
   }
   return out;
+}
+function localPrepare(db, endpoint, row) {
+  const num = (k) => Number(row[k] || 0);
+  for (const [name, label, type] of ENTITIES[endpoint].fields) {
+    if (type === "number" && row[name] !== "" && row[name] != null) {
+      if (!Number.isFinite(Number(row[name]))) throw new Error(`${label}: أدخل رقمًا صحيحًا`);
+      if (Number(row[name]) < 0) throw new Error(`${label}: لا يقبل قيمة سالبة`);
+      if (/(rate|percent)/.test(name) && Number(row[name]) > 100)
+        throw new Error(`${label}: النسبة بين 0 و100`);
+    }
+  }
+  if (["account-balances", "journal-lines"].includes(endpoint) &&
+      num("debit") > 0 && num("credit") > 0)
+    throw new Error("لا يمكن أن يكون المدين والدائن معًا أكبر من صفر");
+  if (endpoint === "chart-accounts") {
+    const parent = db["chart-accounts"].find((r) => r.id === Number(row.parent));
+    row.level = parent ? (parent.level || 1) + 1 : 1;
+  }
+  if (["customers", "insurance-companies"].includes(endpoint) && row.account) {
+    const account = db["chart-accounts"].find((r) => r.id === Number(row.account));
+    if (account) row.code = account.code;
+  }
+  if (endpoint === "bookings" && !num("net_amount"))
+    row.net_amount = Math.max(0, num("amount") - num("discount"));
+  if (["lab-requests", "pharmacy-invoices"].includes(endpoint) && !num("net_amount"))
+    row.net_amount = Math.max(0, num("total_amount") - num("discount"));
+  if (endpoint === "radiology-requests")
+    row.remaining_amount = Math.max(0, num("price") - num("paid_amount"));
+  return row;
 }
 function localRequest(path, options = {}) {
   const db = loadDb();
@@ -86,19 +120,19 @@ function localRequest(path, options = {}) {
   if (method === "GET") {
     const search = new URLSearchParams(query).get("search") || "";
     let rows = db[endpoint].map((r) => enrich(db, endpoint, r));
-    if (search) rows = rows.filter((r) => JSON.stringify(r).includes(search));
+    if (search) rows = rows.filter((r) => matches(r, search));
     return { results: rows };
   }
   const body = options.body ? JSON.parse(options.body) : {};
   if (method === "POST") {
-    const row = { ...body, id: Math.max(0, ...db[endpoint].map((r) => r.id)) + 1 };
+    const row = localPrepare(db, endpoint, { ...body, id: Math.max(0, ...db[endpoint].map((r) => r.id)) + 1 });
     if (!row.code && ENTITIES[endpoint].fields.some(([n]) => n === "code")) row.code = String(row.id);
     db[endpoint].push(row); saveDb(db); return enrich(db, endpoint, row);
   }
   const idx = db[endpoint].findIndex((r) => r.id === id);
   if (idx < 0) throw new Error("السجل غير موجود");
   if (method === "PATCH") {
-    db[endpoint][idx] = { ...db[endpoint][idx], ...body, id };
+    db[endpoint][idx] = localPrepare(db, endpoint, { ...db[endpoint][idx], ...body, id });
     saveDb(db); return enrich(db, endpoint, db[endpoint][idx]);
   }
   if (method === "DELETE") {
@@ -141,8 +175,13 @@ async function sbFetch(table, query = "", options = {}) {
       throw new SupabaseUnavailable(data?.message || `supabase ${res.status}`);
     }
     if (data?.code === "23503") {
-      throw new Error("لا يمكن الحذف: السجل مرتبط بسجلات أخرى");
+      throw new Error("لا يمكن الحذف أو الحفظ: السجل مرتبط بسجلات أخرى أو العلاقة غير موجودة");
     }
+    if (data?.code === "23505") throw new Error("قيمة مكررة: الرمز أو الحساب مستخدم في سجل آخر");
+    if (data?.code === "23502") throw new Error("املأ الحقول الإلزامية قبل الحفظ");
+    if (data?.code === "23514") throw new Error("قيمة غير مقبولة: تحقق من النسب والمبالغ والمدين/الدائن");
+    if (["22P02", "22007", "22008"].includes(data?.code))
+      throw new Error("صيغة غير صحيحة: تحقق من الأرقام والتواريخ والوقت");
     throw new Error(data?.message || data?.hint || `خطأ ${res.status}`);
   }
   return { res, data };
@@ -151,9 +190,13 @@ const selectCols = (endpoint) => endpoint === "users"
   ? "id,username,first_name,last_name,email,is_staff,is_active,created_at,updated_at"
   : "*";
 async function sbRows(endpoint) {
-  const { data } = await sbFetch(tableOf(endpoint),
-    `?select=${selectCols(endpoint)}&order=id.asc&limit=500`);
-  return data || [];
+  const rows = [], page = 1000;
+  for (let offset = 0; ; offset += page) {
+    const { data } = await sbFetch(tableOf(endpoint),
+      `?select=${selectCols(endpoint)}&order=id.asc&limit=${page}&offset=${offset}`);
+    rows.push(...(data || []));
+    if (!data || data.length < page) return rows;
+  }
 }
 async function sbEnrich(endpoint, rows) {
   const relations = (ENTITIES[endpoint]?.fields || [])
@@ -188,7 +231,7 @@ function sbSanitize(endpoint, body) {
     else if (value == null) value = "";
     out[name] = value;
   }
-  if (!out.code) delete out.code; // DB trigger generates it (GL code for customers/insurance)
+  if (!out.code || ["customers", "insurance-companies"].includes(endpoint)) delete out.code; // DB trigger: GL code for customers/insurance
   return out;
 }
 async function sbCount(endpoint) {
@@ -223,7 +266,7 @@ async function supabaseRequest(path, options = {}) {
   if (method === "GET") {
     const search = new URLSearchParams(query).get("search") || "";
     let rows = await sbEnrich(endpoint, await sbRows(endpoint));
-    if (search) rows = rows.filter((r) => JSON.stringify(r).includes(search));
+    if (search) rows = rows.filter((r) => matches(r, search));
     return { results: rows };
   }
   const body = options.body ? sbSanitize(endpoint, JSON.parse(options.body)) : {};
@@ -345,7 +388,10 @@ function Field({ field, value, onChange }) {
         </select>
       ) : (
         <input type={type === "number" ? "number" : type === "date" ? "date"
+                     : name === "booking_time" ? "time"
                      : name === "password" ? "password" : "text"}
+               min={type === "number" ? "0" : undefined}
+               max={type === "number" && /(rate|percent)/.test(name) ? "100" : undefined}
                step={type === "number" ? "0.01" : undefined}
                value={value ?? ""}
                onChange={(e) => onChange(name, e.target.value)} />
@@ -354,6 +400,32 @@ function Field({ field, value, onChange }) {
   );
 }
 
+const REQUIRED = {
+  users:["username"],"chart-accounts":["code","name"],currencies:["name_ar"],
+  "fiscal-years":["name","start_date","end_date"],
+  "account-balances":["account","fiscal_year","currency"],
+  "journal-entries":["entry_date"],"journal-lines":["entry","account"],
+  "payment-methods":["name"],customers:["name_ar","account"],
+  "insurance-companies":["name_ar","account"],
+  "insurance-groups":["company","name"],"insured-persons":["group","name"],
+  suppliers:["name_ar"],branches:["name"],warehouses:["branch","name"],
+  items:["name_ar"],"purchase-invoices":["invoice_date","supplier"],
+  "purchase-invoice-items":["invoice","item"],permissions:["name"],
+  "user-permissions":["user","permission"],clinics:["name_ar"],
+  doctors:["name_ar"],patients:["name_ar"],bookings:["booking_date","patient"],
+  diagnoses:["booking","patient","diagnosis"],
+  "diagnosis-services":["diagnosis","service_name"],
+  "radiology-services":["name_ar"],
+  "radiology-requests":["request_date","patient","service"],
+  "radiology-results":["request","result","result_date"],
+  "lab-groups":["name_ar"],"lab-tests":["name_ar"],
+  "lab-requests":["request_date","patient"],
+  "lab-request-items":["request","test"],
+  "lab-results":["request","test","result_date"],
+  "medicine-groups":["name_ar"],"medicine-categories":["name_ar"],
+  medicines:["name_ar"],"pharmacy-invoices":["invoice_date"],
+  "pharmacy-invoice-items":["invoice","medicine"],
+};
 function EntityPage({ entity, notify }) {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
@@ -387,6 +459,10 @@ function EntityPage({ entity, notify }) {
 
   const save = async (e) => {
     e.preventDefault();
+    const missing = (REQUIRED[entity.endpoint] || [])
+      .filter((name) => form[name] === "" || form[name] == null)
+      .map((name) => entity.fields.find(([n]) => n === name)?.[1] || name);
+    if (missing.length) { setError(`املأ الحقول الإلزامية: ${missing.join("، ")}`); return; }
     const body = { ...form };
     for (const [name, , type] of entity.fields) {
       if (body[name] === "") body[name] = type === "number" ? "0" : null;
