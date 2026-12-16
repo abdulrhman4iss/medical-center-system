@@ -52,7 +52,8 @@ function seedDb() {
   db["chart-accounts"].push(
     leaf(100, "4110101001", "إيرادات الحجوزات والعيادات — رصيد", "4110101"),
     leaf(101, "4110101002", "إيرادات المختبر والتحاليل — رصيد", "4110101"),
-    leaf(102, "4110101003", "إيرادات الصيدلية — رصيد", "4110101"));
+    leaf(102, "4110101003", "إيرادات الصيدلية — رصيد", "4110101"),
+    leaf(103, "4110101004", "إيرادات الأشعة — رصيد", "4110101"));
   db.clinics = [{ id: 1, code: "CLN-0001", name_ar: "باطنية (نموذجي)", name_en: "Internal Medicine", price: 5000, is_active: true }];
   db.doctors = [{ id: 1, code: "DOC-0001", name_ar: "طبيب نموذجي", name_en: "Sample Doctor", specialty: "باطنية", clinic: 1, is_active: true }];
   db.patients = [{ id: 1, code: "PAT-0001", name_ar: "مريض نموذجي", name_en: "Sample Patient", patient_type: "فردي", is_active: true }];
@@ -61,12 +62,12 @@ function seedDb() {
     { id: 2, code: "BKG-0002", booking_date: "2026-12-16", booking_time: "11:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 2, amount: 5000, discount: 500, insurance_pay_rate: 0, net_amount: 4500, status: "استكمال", initial_diagnosis: "حركة نموذجية — مراجعة", is_active: true }];
   db["lab-groups"] = [{ id: 1, code: "LGR-0001", name_ar: "تحاليل الدم (نموذجي)", name_en: "Blood Tests", group_type: "مختبر", is_active: true }];
   db["lab-tests"] = [
-    { id: 1, code: "LAB-0001", barcode: "BC-0001", name_ar: "صورة دم كاملة", name_en: "CBC", price: 3000, sample_type: "دم", normal_range: "حسب العمر والجنس", group: 1, is_active: true },
-    { id: 2, code: "LAB-0002", barcode: "BC-0002", name_ar: "سكر صائم", name_en: "FBS", price: 1500, sample_type: "دم", normal_range: "70-99 mg/dL", group: 1, is_active: true }];
+    { id: 1, code: "LAB-0001", barcode: "LAB-BC-0001", name_ar: "صورة دم كاملة", name_en: "CBC", price: 3000, sample_type: "دم", normal_range: "حسب العمر والجنس", group: 1, is_active: true },
+    { id: 2, code: "LAB-0002", barcode: "LAB-BC-0002", name_ar: "سكر صائم", name_en: "FBS", price: 1500, sample_type: "دم", normal_range: "70-99 mg/dL", group: 1, is_active: true }];
   db["lab-requests"] = [{ id: 1, code: "LREQ-0001", request_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 4500, discount: 0, insurance_pay_rate: 0, net_amount: 4500, is_active: true }];
   db["lab-request-items"] = [
-    { id: 1, request: 1, test: 1, barcode: "BC-0001", quantity: 1, price: 3000 },
-    { id: 2, request: 1, test: 2, barcode: "BC-0002", quantity: 1, price: 1500 }];
+    { id: 1, request: 1, test: 1, barcode: "MED-BC-0001", quantity: 1, price: 3000 },
+    { id: 2, request: 1, test: 2, barcode: "LAB-BC-0002", quantity: 1, price: 1500 }];
   db["booking-items"] = [
     { id: 1, booking: 1, clinic: 1, quantity: 1, price: 5000 },
     { id: 2, booking: 2, clinic: 1, quantity: 1, price: 5000 }];
@@ -76,13 +77,59 @@ function seedDb() {
     { id: 2, request: 1, test: 2, result: "95 mg/dL (نموذجي)", normal_range: "70-99 mg/dL", executed_doctor: 1, result_date: "2026-12-16" }];
   db["medicine-groups"] = [{ id: 1, code: "MGR-0001", name_ar: "مسكنات (نموذجي)", name_en: "Painkillers", group_type: "أدوية", is_active: true }];
   db["medicine-categories"] = [{ id: 1, code: "MCAT-0001", name_ar: "أقراص", name_en: "Tablets", is_active: true }];
-  db.medicines = [{ id: 1, code: "MED-0001", barcode: "BC-0001", group: 1, category: 1, name_ar: "انفيناك", name_en: "Infinac", dosage_form: "أقراص", concentration: "50mg", smallest_unit: "شريط", unit_name: "باكت", unit_contains: 2, purchase_price: 500, sale_price: 750, quantity: 20, supplier: null, is_active: true }];
+  db.medicines = [{ id: 1, code: "MED-0001", barcode: "MED-BC-0001", group: 1, category: 1, name_ar: "انفيناك", name_en: "Infinac", dosage_form: "أقراص", concentration: "50mg", smallest_unit: "شريط", unit_name: "باكت", unit_contains: 2, purchase_price: 500, sale_price: 750, quantity: 20, supplier: null, is_active: true }];
   db["pharmacy-invoices"] = [
     { id: 1, code: "PHINV-0001", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 750, discount: 0, insurance_pay_rate: 0, net_amount: 750, is_active: true },
     { id: 2, code: "PHINV-0002", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 1500, discount: 0, insurance_pay_rate: 0, net_amount: 1500, is_active: true }];
   db["pharmacy-invoice-items"] = [
-    { id: 1, invoice: 1, medicine: 1, barcode: "BC-0001", quantity: 1, sale_price: 750 },
-    { id: 2, invoice: 2, medicine: 1, barcode: "BC-0001", quantity: 2, sale_price: 750 }];
+    { id: 1, invoice: 1, medicine: 1, barcode: "MED-BC-0001", quantity: 1, sale_price: 750 },
+    { id: 2, invoice: 2, medicine: 1, barcode: "MED-BC-0001", quantity: 2, sale_price: 750 }];
+  // سيناريو عماد الكامل (نموذجي): المتحدة للتأمين + مجموعة + مؤمّن عليه،
+  // مختبر وأشعة وصيدلية نقدًا وتأمينًا 80%، ولكل حركة قيد مرحّل متتبع.
+  db["insurance-companies"] = [{ id: 1, code: "2220101001", name_ar: "المتحدة للتأمين",
+    name_en: "Al-Muttahida Insurance", account: byCode("2220101001"),
+    interest_rate: 0, credit_allowance_rate: 80, credit_limit: 100000, is_active: true }];
+  db["insurance-groups"] = [{ id: 1, code: "IGR-0001", company: 1,
+    name: "مجموعة عماد (نموذجية)", credit_allowance_rate: 80,
+    credit_limit: 50000, is_active: true }];
+  db["insured-persons"] = [{ id: 1, code: "IPR-0001", group: 1,
+    name: "عماد — مؤمّن عليه (نموذجي)", account: byCode("2220101001"),
+    insurance_rate: 80, company_rate: 20, relation: "موظف",
+    credit_allowance_rate: 80, credit_limit: 20000, is_active: true }];
+  db.patients.push({ id: 2, code: "PAT-0002", name_ar: "عماد (مريض تأمين نموذجي)",
+    name_en: "Emad (sample insured)", patient_type: "تأمين",
+    insured_person: 1, is_active: true });
+  db["lab-requests"].push({ id: 2, code: "LREQ-0002", request_date: "2026-12-16",
+    doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1,
+    payment_method: 1, total_amount: 4500, discount: 0, insurance_pay_rate: 80,
+    net_amount: 4500, paid_amount: 900, status: "نُفّذ",
+    notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
+  db["lab-request-items"].push(
+    { id: 3, request: 2, test: 1, barcode: "LAB-BC-0001", quantity: 1, price: 3000 },
+    { id: 4, request: 2, test: 2, barcode: "LAB-BC-0002", quantity: 1, price: 1500 });
+  db["lab-results"].push(
+    { id: 3, request: 2, test: 1, result: "نتيجة نموذجية — ضمن الطبيعي",
+      normal_range: "حسب العمر والجنس", executed_doctor: 1, result_date: "2026-12-16" },
+    { id: 4, request: 2, test: 2, result: "98 mg/dL (نموذجي)",
+      normal_range: "70-99 mg/dL", executed_doctor: 1, result_date: "2026-12-16" });
+  db["radiology-services"] = [{ id: 1, code: "RAD-0001", name_ar: "أشعة صدر (نموذجية)",
+    name_en: "Chest X-Ray", device_type: "X-Ray", price: 10000, is_active: true }];
+  db["radiology-requests"] = [{ id: 1, code: "RREQ-0001", request_date: "2026-12-16",
+    doctor: 1, patient: 2, service: 1, price: 10000, payment_type: "تأمين",
+    discount: 0, net_amount: 10000, paid_amount: 2000, remaining_amount: 8000,
+    status: "نُفّذ", insurance_company: 1, payment_method: 1,
+    insurance_pay_rate: 80, notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true }];
+  db["radiology-request-items"] = [{ id: 1, request: 1, service: 1, quantity: 1, price: 10000 }];
+  db["radiology-results"] = [{ id: 1, request: 1,
+    result: "نتيجة أشعة نموذجية — لا ملاحظات", executed_doctor: 1,
+    result_date: "2026-12-16" }];
+  db["pharmacy-invoices"].push({ id: 3, code: "PHINV-0003", invoice_date: "2026-12-16",
+    doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1,
+    payment_method: 1, total_amount: 1500, discount: 0, insurance_pay_rate: 80,
+    net_amount: 1500, paid_amount: 300, status: "مصروفة",
+    notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
+  db["pharmacy-invoice-items"].push(
+    { id: 3, invoice: 3, medicine: 1, barcode: "MED-BC-0001", quantity: 2, sale_price: 750 });
   const cashId = byCode("1210101001");
   const je = (id, desc, type, srcId, revenueCode, amount) => ({
     entry: { id, code: `JE-${String(id).padStart(4, "0")}`, entry_date: "2026-12-16",
@@ -92,12 +139,24 @@ function seedDb() {
     lines: [
       { id: id * 2 - 1, entry: id, account: cashId, debit: amount, credit: 0, note: "صندوق — حركة نموذجية" },
       { id: id * 2, entry: id, account: byCode(revenueCode), debit: 0, credit: amount, note: desc }] });
+  const jeSplit = (id, desc, type, srcId, revenueCode, cash, insurance) => ({
+    entry: { id, code: `JE-${String(id).padStart(4, "0")}`, entry_date: "2026-12-16",
+      description: `${desc} [مصدر ${SOURCE_TYPES[type]}#${srcId}]`, source_type: type,
+      source_id: srcId, currency: 1, is_posted: true,
+      reference: `JE-${String(id).padStart(4, "0")}`, is_active: true },
+    lines: [
+      { id: id * 3 - 2, entry: id, account: cashId, debit: cash, credit: 0, note: "حصة المريض نقدًا" },
+      { id: id * 3 - 1, entry: id, account: byCode("2220101001"), debit: insurance, credit: 0, note: "حصة المتحدة للتأمين 80%" },
+      { id: id * 3, entry: id, account: byCode(revenueCode), debit: 0, credit: cash + insurance, note: desc }] });
   const sampleEntries = [
     je(1, "إيراد حجز نموذجي BKG-0001", "حجز واستقبال", 1, "4110101001", 5000),
     je(2, "إيراد حجز نموذجي BKG-0002", "حجز واستقبال", 2, "4110101001", 4500),
     je(3, "إيراد مختبر وتحاليل نموذجي LREQ-0001", "طلب مختبر", 1, "4110101002", 4500),
     je(4, "إيراد صيدلية نموذجي PHINV-0001", "فاتورة صيدلية", 1, "4110101003", 750),
-    je(5, "إيراد صيدلية نموذجي PHINV-0002", "فاتورة صيدلية", 2, "4110101003", 1500)];
+    je(5, "إيراد صيدلية نموذجي PHINV-0002", "فاتورة صيدلية", 2, "4110101003", 1500),
+    jeSplit(6, "مختبر عماد تأمين المتحدة LREQ-0002", "طلب مختبر", 2, "4110101002", 900, 3600),
+    jeSplit(7, "أشعة عماد تأمين المتحدة RREQ-0001", "طلب أشعة", 1, "4110101004", 2000, 8000),
+    jeSplit(8, "صيدلية عماد تأمين المتحدة PHINV-0003", "فاتورة صيدلية", 3, "4110101003", 300, 1200)];
   db["journal-entries"] = sampleEntries.map((x) => x.entry);
   db["journal-lines"] = sampleEntries.flatMap((x) => x.lines);
   return db;
@@ -2240,6 +2299,11 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
                 <td className="num">-{fmtMoney(m.discount)}</td></tr>}
               <tr className="totals-row"><td>الصافي</td><td></td><td></td>
                 <td className="num">{fmtMoney(m.net)}</td></tr>
+              {m.insuranceRate > 0 && <>
+                <tr><td>على التأمين ({m.insuranceRate}%)</td><td></td><td></td>
+                  <td className="num">{fmtMoney(Math.round(m.net * m.insuranceRate) / 100)}</td></tr>
+                <tr><td>على المريض</td><td></td><td></td>
+                  <td className="num">{fmtMoney(m.net - Math.round(m.net * m.insuranceRate) / 100)}</td></tr></>}
               <tr><td>المدفوع</td><td></td><td></td>
                 <td className="num">{fmtMoney(m.paid)}</td></tr>
               <tr className={m.remaining > 0 ? "gl-parent" : ""}><td>المتبقي</td><td></td><td></td>
