@@ -974,8 +974,14 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
   const entryTotals = (id) => entryLines(id).reduce((t, l) => ({
     d: t.d + Number(l.debit || 0), c: t.c + Number(l.credit || 0) }), { d: 0, c: 0 });
 
-  const tabs = [["statement", "كشف حساب"], ["trial", "ميزان المراجعة"],
-    ["gl", "الأستاذ العام"], ["journal", "تقرير القيود"], ["trace", "تتبع المصدر"]];
+  const tabs = [
+    ["trial", "⚖️", "ميزان المراجعة", "توازن المدين والدائن"],
+    ["statement", "🧾", "كشف حساب", "حركات حساب ورصيده الجاري"],
+    ["gl", "📚", "الأستاذ العام", "تجميع الأبناء حتى المستوى السادس"],
+    ["journal", "📒", "تقرير القيود", "كل قيد وحالته وأثره"],
+    ["trace", "🔗", "تتبع المصدر", "من المستند إلى قيده وأثره"]];
+  const postedCount = entries.filter((e) => e.is_posted).length;
+  const balanceDiff = totals.closeD - totals.closeC;
   const num = (v) => <td className="num">{v ? fmtMoney(v) : "—"}</td>;
 
   let body = null;
@@ -1194,6 +1200,24 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         </div>
       </div>
       {error && <div className="alert">{error}</div>}
+      <div className="report-kpis" aria-label="ملخص التقارير">
+        <div className="card report-kpi"><span>العملة</span><strong>{curCode || "الكل"}</strong><small>{from || to ? `${from || "البداية"} ← ${to || "اليوم"}` : "كل الفترة"}</small></div>
+        <div className="card report-kpi"><span>إجمالي المدين الختامي</span><strong>{fmtMoney(totals.closeD)}</strong><small>{curCode}</small></div>
+        <div className="card report-kpi"><span>إجمالي الدائن الختامي</span><strong>{fmtMoney(totals.closeC)}</strong><small>{curCode}</small></div>
+        <div className={`card report-kpi ${Math.abs(balanceDiff) < 0.005 ? "ok" : "bad"}`}><span>حالة الميزان</span><strong>{Math.abs(balanceDiff) < 0.005 ? "✅ متوازن" : "⚠️ فرق"}</strong><small>{Math.abs(balanceDiff) < 0.005 ? "المدين = الدائن" : fmtMoney(Math.abs(balanceDiff))}</small></div>
+        <div className="card report-kpi"><span>القيود</span><strong>{entries.length}</strong><small>{postedCount} مرحّل • {entries.length - postedCount} غير مرحّل</small></div>
+      </div>
+      <h2 className="report-h">١ — اختر التقرير</h2>
+      <div className="report-tabs" role="tablist">
+        {tabs.map(([id, icon, label, desc]) => (
+          <button key={id} role="tab" aria-selected={tab === id}
+                  className={`report-tab ${tab === id ? "active" : ""}`}
+                  onClick={() => setTab(id)}>
+            <span className="report-tab-ic">{icon}</span>
+            <span><b>{label}</b><small>{desc}</small></span>
+          </button>))}
+      </div>
+      <h2 className="report-h">٢ — الفلاتر</h2>
       <div className="report-filters card">
         <label className="field"><span>العملة</span>
           <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
@@ -1215,13 +1239,9 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         <label className="check"><input type="checkbox" checked={hideZero}
           onChange={(e) => setHideZero(e.target.checked)} /> إخفاء الصفرية</label>
       </div>
-      <div className="report-tabs" role="tablist">
-        {tabs.map(([id, label]) => (
-          <button key={id} role="tab" aria-selected={tab === id}
-                  className={tab === id ? "primary" : ""}
-                  onClick={() => setTab(id)}>{label}</button>))}
-      </div>
-      {body}
+      <h2 className="report-h">٣ — {tabs.find((t) => t[0] === tab)?.[2]}</h2>
+      <div className="report-body">{body}</div>
+      <p className="report-print-note">نظام المركز الطبي — تقرير محاسبي • العملة: {curCode || "الكل"} • {postedOnly ? "القيود المرحّلة فقط" : "كل القيود"}</p>
     </section>
   );
 }
