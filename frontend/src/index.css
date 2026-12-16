@@ -533,3 +533,34 @@ td.num,th.num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowra
  .link-btn{color:#122b3a;text-decoration:none}
  .report-print-note{display:block;text-align:center;color:#5d7585;font-size:9pt;margin-top:14px;border-top:1px solid #c3d5dd;padding-top:8px}
 }
+
+
+/* PDF export: branded, colored, print-ready (browser Save as PDF keeps Arabic RTL) */
+.print-brand{display:none}
+.pdf-btn{background:linear-gradient(135deg,#b42318,#e4572e)!important;color:#fff!important;
+ border-color:transparent!important;box-shadow:0 10px 24px rgba(180,35,24,.28)}
+.pdf-btn:hover{filter:brightness(1.06);transform:translateY(-1px)}
+@media print{
+ *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+ .print-brand{display:flex!important;align-items:center;gap:14px;margin:0 0 14px;padding:14px 18px;
+  border-radius:16px;color:#fff;background:linear-gradient(120deg,#102a3d 0%,#0e7c86 62%,#3dd6a6 130%);
+  break-inside:avoid}
+ .print-logo{direction:ltr;font-size:24pt;font-weight:900;letter-spacing:-1px;line-height:1;
+  padding:10px 14px;border:1.5px solid rgba(255,255,255,.55);border-radius:14px;
+  background:rgba(9,28,42,.42);color:#fff;white-space:nowrap}
+ .print-brand-text{display:flex;flex-direction:column;gap:3px}
+ .print-brand-text b{font-size:17pt;line-height:1.2}
+ .print-brand-text small{font-size:10pt;color:rgba(255,255,255,.88);font-weight:700}
+ .reports-page .page-head{border-bottom:3px solid #0e7c86}
+ .reports-page .page-ic{background:linear-gradient(145deg,#0e7c86,#3dd6a6)!important;color:#fff}
+ .report-kpi{background:linear-gradient(180deg,#ffffff,#f2f8f9)!important}
+ .report-kpi.ok{background:linear-gradient(180deg,#ffffff,#e9f9f1)!important}
+ .report-kpi.bad{background:linear-gradient(180deg,#ffffff,#fff1ec)!important}
+ .report-filters{background:#f7fbfc!important}
+ .reports-page th{background:linear-gradient(90deg,#102a3d,#0e7c86)!important;color:#fff!important;
+  border-color:#0e7c86!important}
+ .reports-page tbody tr:nth-child(even) td{background:#f2f8f9!important}
+ .reports-page .gl-parent td{background:#e2f0f2!important}
+ .reports-page .totals-row td{background:#dff3ec!important;border-top:2.5px solid #0e7c86!important}
+ .report-print-note{color:#33566b!important;font-weight:700}
+}

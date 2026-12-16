@@ -1185,8 +1185,28 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     </>);
   }
 
+  const exportPdf = () => {
+    const label = tabs.find((t) => t[0] === tab)?.[2] || "تقرير محاسبي";
+    const oldTitle = document.title;
+    document.title = `المركز الطبي - ${label} - ${new Date().toISOString().slice(0, 10)}`;
+    document.documentElement.classList.add("pdf-export");
+    const cleanup = () => {
+      document.title = oldTitle;
+      document.documentElement.classList.remove("pdf-export");
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    window.print();
+    setTimeout(cleanup, 60000);
+  };
+
   return (
-    <section>
+    <section className="reports-page">
+      <div className="print-brand" aria-hidden="true">
+        <span className="print-logo">&gt;_ issa</span>
+        <span className="print-brand-text"><b>نظام المركز الطبي</b>
+          <small>{tabs.find((t) => t[0] === tab)?.[2]} • {new Date().toLocaleDateString("ar-EG")}</small></span>
+      </div>
       <div className="page-head">
         <div className="page-title">
           <span className="page-ic" aria-hidden="true">📊</span>
@@ -1196,7 +1216,9 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         <div className="page-actions">
           <button type="button" className="back-btn" onClick={onBack}>
             <span aria-hidden="true">→</span> رجوع</button>
-          <button className="primary" onClick={() => window.print()}>🖨️ طباعة</button>
+          <button type="button" onClick={() => window.print()}>🖨️ طباعة</button>
+          <button type="button" className="primary pdf-btn" onClick={exportPdf}>
+            <span aria-hidden="true">⬇️</span> تصدير PDF</button>
         </div>
       </div>
       {error && <div className="alert">{error}</div>}
@@ -1241,7 +1263,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       </div>
       <h2 className="report-h">٣ — {tabs.find((t) => t[0] === tab)?.[2]}</h2>
       <div className="report-body">{body}</div>
-      <p className="report-print-note">نظام المركز الطبي — تقرير محاسبي • العملة: {curCode || "الكل"} • {postedOnly ? "القيود المرحّلة فقط" : "كل القيود"}</p>
+      <p className="report-print-note"><span dir="ltr">&gt;_ issa</span> • نظام المركز الطبي — تقرير محاسبي • العملة: {curCode || "الكل"} • {postedOnly ? "القيود المرحّلة فقط" : "كل القيود"}</p>
     </section>
   );
 }
