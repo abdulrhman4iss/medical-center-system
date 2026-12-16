@@ -36,9 +36,9 @@ function seedDb() {
   db["fiscal-years"] = [{ id: 1, code: "2026", name: "2026", start_date: "2026-01-01", end_date: "2026-12-31", is_closed: false, is_active: true }];
   const byCode = (c) => db["chart-accounts"].find((a) => a.code === c)?.id ?? null;
   db["payment-methods"] = [
-    { id: 1, code: "1", name: "صندوق", method_type: "صندوق", account: byCode("1210101"), user: null, is_active: true },
+    { id: 1, code: "1", name: "صندوق", method_type: "صندوق", account: byCode("1210101001"), user: null, is_active: true },
     { id: 2, code: "2", name: "جوالي", method_type: "محفظة", account: null, user: null, is_active: true },
-    { id: 3, code: "3", name: "بنك الكريمي", method_type: "بنك", account: byCode("122"), user: null, is_active: true }];
+    { id: 3, code: "3", name: "بنك الكريمي", method_type: "بنك", account: byCode("1220101001"), user: null, is_active: true }];
   db["users"] = [{ id: 1, username: "admin", first_name: "مدير", last_name: "النظام", email: "", is_staff: true, is_active: true }];
   // أرصدة افتتاحية نموذجية متوازنة لكل عملة — قابلة للتعديل من الشاشة.
   const bal = (id, code, currency, debit, credit) => ({ id, account: byCode(code),
@@ -177,6 +177,7 @@ function enrich(db, endpoint, row) {
   return out;
 }
 function localPrepare(db, endpoint, row) {
+  delete row.password; // never stored in browser storage
   const num = (k) => Number(row[k] || 0);
   for (const [name, label, type] of ENTITIES[endpoint].fields) {
     if (type === "number" && row[name] !== "" && row[name] != null) {
@@ -210,7 +211,7 @@ function localPrepare(db, endpoint, row) {
       : nextSeq(db[endpoint], "code", PREFIX[endpoint] || "REC");
   }
   if (row.__new && ["items","lab-tests","medicines"].includes(endpoint))
-    row.barcode = nextSeq(db[endpoint], "barcode", "BC");
+    row.barcode = nextSeq(db[endpoint], "barcode", {items:"ITM-BC","lab-tests":"LAB-BC",medicines:"MED-BC"}[endpoint]);
   if (row.__new && endpoint === "purchase-invoices") row.invoice_no = row.code;
   if (row.__new && endpoint === "journal-entries") row.reference = row.code;
   if (row.__new && endpoint === "permissions") row.program_name = row.code.toLowerCase().replaceAll("-", "_");
@@ -580,11 +581,14 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing })
   const [name, label, type, extra] = field;
   let options = useOptions(type === "relation" ? extra : null);
   if (extra === "chart-accounts") options = sortChart(options);
-  if ((endpoint === "account-balances" || endpoint === "journal-lines") && name === "account")
-    options = options.filter((o) => Number(o.level) === 6);
+  if (type === "relation")
+    options = options.filter((o) => o.is_active !== false || o.id === Number(value));
+  if (extra === "chart-accounts" && ["account", "wallet_account"].includes(name))
+    options = options.filter((o) => Number(o.level) === 6 || o.id === Number(value));
   if (endpoint === "chart-accounts" && name === "parent")
-    options = options.filter((o) => Number(o.level) < 6 && o.id !== editing?.id &&
-      !(editing?.code && String(o.code).startsWith(String(editing.code))));
+    options = options.filter((o) => Number(o.level) < 6 && o.id !== editing?.id);
+  if (endpoint === "permissions" && name === "parent")
+    options = options.filter((o) => o.id !== editing?.id);
   if (type === "checkbox") {
     return (
       <label className="check">
@@ -693,7 +697,7 @@ const INVOICE_LINES = {
   "purchase-invoices": { child: "purchase-invoice-items", parent: "invoice",
     item: "item", catalog: "items", priceKey: "purchase_price",
     catalogPrice: "purchase_price", label: "الصنف",
-    hide: ["total_amount", "net_amount"] },
+    hide: ["total_amount", "net_amount", "tax"] },
 };
 const lineKey = () => `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 const blankLine = () => ({ key: lineKey(), id: null, item: "", quantity: 1, price: "" });
@@ -715,15 +719,26 @@ const invoiceTotals = (endpoint, lines, form) => {
   const subtotal = lines.reduce((t, l) =>
     t + Number(l.quantity || 0) * Number(l.price || 0), 0);
   const discount = Number(form?.discount || 0);
-  const tax = endpoint === "purchase-invoices" ? Number(form?.tax || 0) : 0;
-  return { subtotal, discount, tax, net: Math.max(0, subtotal - discount + tax) };
+  const lineTax = lines.reduce((t, l) => t + Number(l.tax || 0), 0);
+  const tax = endpoint === "purchase-invoices" ? lineTax : 0;
+  const net = Math.max(0, subtotal - discount + tax);
+  const insuranceRate = Number(form?.insurance_pay_rate || 0);
+  const insuranceAmount = Math.round(net * insuranceRate) / 100;
+  return { subtotal, discount, tax, net, insuranceRate, insuranceAmount,
+           patientShare: Math.max(0, net - insuranceAmount) };
 };
 // Child-table request that never flips the whole app to local mode when the
 // live DB has not got the new table yet (marker fallback covers that case).
-async function childRequest(path, options = {}) {
+async function childRequest(path, options = {}, allowMissing = false) {
   if (supabaseConfigured && !localMode) {
     try { return await supabaseRequest(path, options); }
-    catch (e) { if (e instanceof SupabaseUnavailable) return null; throw e; }
+    catch (e) {
+      if (e instanceof SupabaseUnavailable) {
+        if (allowMissing) return null;
+        throw new Error("جدول البنود غير متاح في قاعدة البيانات بعد — لم يُحفظ شيء، أعد تشغيل schema.sql ثم حاول مجددًا");
+      }
+      throw e;
+    }
   }
   return request(path, options);
 }
@@ -752,7 +767,7 @@ function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
       {!loading && lines.map((line, ix) => (
         <div className="invoice-line" key={line.key}>
           <label className="field grow"><span>{cfg.label} {ix + 1}</span>
-            <select value={line.item ?? ""} required
+            <select value={line.item ?? ""}
                     onChange={(e) => pick(line, e.target.value)}>
               <option value="">اختر…</option>
               {catalog.map((c) => (
@@ -764,6 +779,13 @@ function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
           <label className="field price"><span>السعر</span>
             <input type="number" min="0" step="0.01" value={line.price}
                    onChange={(e) => update(line.key, { price: e.target.value })} /></label>
+          {endpoint === "purchase-invoices" && <>
+            <label className="field price"><span>سعر البيع</span>
+              <input type="number" min="0" step="0.01" value={line.sale_price ?? ""}
+                     onChange={(e) => update(line.key, { sale_price: e.target.value })} /></label>
+            <label className="field price"><span>ضريبة البند</span>
+              <input type="number" min="0" step="0.01" value={line.tax ?? 0}
+                     onChange={(e) => update(line.key, { tax: e.target.value })} /></label></>}
           <div className="field line-total"><span>مبلغ البند</span>
             <strong>{fmtMoney(Number(line.quantity || 0) * Number(line.price || 0))}</strong></div>
           <button type="button" className="danger line-remove" title="حذف البند"
@@ -780,12 +802,58 @@ function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
         {endpoint === "purchase-invoices" &&
           <span>الضريبة <strong>+{fmtMoney(totals.tax)}</strong></span>}
         <span className="net">الصافي <strong>{fmtMoney(totals.net)}</strong></span>
+        {totals.insuranceRate > 0 && <>
+          <span>على التأمين ({totals.insuranceRate}%) <strong>{fmtMoney(totals.insuranceAmount)}</strong></span>
+          <span>على المريض <strong>{fmtMoney(totals.patientShare)}</strong></span></>}
         {endpoint === "radiology-requests" &&
           <span>المتبقي <strong>{fmtMoney(Math.max(0,
             totals.net - Number(form?.paid_amount || 0)))}</strong></span>}
       </div>
     </div>
   );
+}
+const blankJournalLine = () => ({ key: lineKey(), id: null, account: "", debit: "", credit: "", note: "" });
+function JournalLines({ lines, setLines, loading }) {
+  const accounts = sortChart(useOptions("chart-accounts"))
+    .filter((a) => Number(a.level) === 6 || lines.some((l) => Number(l.account) === a.id));
+  const totals = lines.reduce((t, l) => ({ d: t.d + Number(l.debit || 0),
+    c: t.c + Number(l.credit || 0) }), { d: 0, c: 0 });
+  const update = (key, patch) => setLines((ls) =>
+    ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  return (
+    <div className="invoice-lines">
+      <div className="invoice-lines-head"><b>سطور القيد (مستوى سادس فقط)</b>
+        <button type="button" className="primary small"
+                onClick={() => setLines((ls) => [...ls, blankJournalLine()])}>＋ إضافة سطر</button></div>
+      {loading && <p className="invoice-lines-note">جارٍ تحميل سطور القيد…</p>}
+      {!loading && lines.map((line, ix) => (
+        <div className="invoice-line" key={line.key}>
+          <label className="field grow"><span>الحساب {ix + 1}</span>
+            <select value={line.account ?? ""}
+                    onChange={(e) => update(line.key, { account: e.target.value ? Number(e.target.value) : "" })}>
+              <option value="">اختر حساب مستوى سادس…</option>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{labelOf(a)}</option>)}
+            </select></label>
+          <label className="field price"><span>مدين</span>
+            <input type="number" min="0" step="0.01" value={line.debit}
+                   onChange={(e) => update(line.key, { debit: e.target.value, credit: e.target.value ? "" : line.credit })} /></label>
+          <label className="field price"><span>دائن</span>
+            <input type="number" min="0" step="0.01" value={line.credit}
+                   onChange={(e) => update(line.key, { credit: e.target.value, debit: e.target.value ? "" : line.debit })} /></label>
+          <label className="field grow"><span>ملاحظة</span>
+            <input value={line.note || ""}
+                   onChange={(e) => update(line.key, { note: e.target.value })} /></label>
+          <button type="button" className="danger line-remove" title="حذف السطر"
+                  aria-label={`حذف السطر ${ix + 1}`}
+                  onClick={() => setLines((ls) => ls.filter((l) => l.key !== line.key))}>🗑️</button>
+        </div>))}
+      <div className="invoice-totals">
+        <span>إجمالي المدين <strong>{fmtMoney(totals.d)}</strong></span>
+        <span>إجمالي الدائن <strong>{fmtMoney(totals.c)}</strong></span>
+        <span className="net">{Math.abs(totals.d - totals.c) < 0.005 && totals.d > 0
+          ? "✅ القيد متوازن" : `⚠️ الفرق ${fmtMoney(Math.abs(totals.d - totals.c))}`}</span>
+      </div>
+    </div>);
 }
 function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill }) {
   const [allRows, setAllRows] = useState(() => pageCache.get(entity.endpoint) || []);
@@ -798,8 +866,17 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const [lines, setLines] = useState([]);
   const [deletedLineIds, setDeletedLineIds] = useState([]);
   const [linesLoading, setLinesLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const lineCfg = INVOICE_LINES[entity.endpoint];
-  const columns = useMemo(() => entity.fields.slice(0, 6), [entity]);
+  const isJournal = entity.endpoint === "journal-entries";
+  const lineToken = useRef(0);
+  const columns = useMemo(() => {
+    const money = ["amount","total_amount","net_amount","remaining_amount","price","debit","credit","status","is_posted","payment_type"];
+    const base = entity.fields.filter(([n]) => n !== "password");
+    const picked = base.slice(0, 5);
+    for (const f of base) if (money.includes(f[0]) && !picked.includes(f)) picked.push(f);
+    return picked.slice(0, 8);
+  }, [entity]);
 
   // Load the entity once; searching is instant client-side filtering over a
   // precomputed normalized index (zero requests per keystroke).
@@ -828,13 +905,29 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     }
     setForm(initial);
     setDeletedLineIds([]);
+    setError("");
+    const token = ++lineToken.current;
+    if (isJournal) {
+      if (!row?.id) { setLines([blankJournalLine(), blankJournalLine()]); return; }
+      setLinesLoading(true);
+      childRequest(`/journal-lines/?page_size=500`)
+        .then((data) => { if (lineToken.current !== token) return;
+          const mine = listOf(data).filter((r) => Number(r.entry) === Number(row.id));
+          setLines(mine.length ? mine.map((r) => ({ key: lineKey(), id: r.id,
+            account: r.account, debit: r.debit || "", credit: r.credit || "", note: r.note || "" }))
+            : [blankJournalLine(), blankJournalLine()]); })
+        .catch((e) => { if (lineToken.current === token) setError(e.message); })
+        .finally(() => { if (lineToken.current === token) setLinesLoading(false); });
+      return;
+    }
     if (!lineCfg) { setLines([]); return; }
     const markerLines = lineCfg.markerField
       ? decodeLinesMarker(row?.[lineCfg.markerField]) : null;
     if (!row?.id) { setLines(markerLines?.length ? markerLines : [blankLine()]); return; }
     setLinesLoading(true);
-    childRequest(`/${lineCfg.child}/?page_size=500`)
+    childRequest(`/${lineCfg.child}/?page_size=500`, {}, Boolean(lineCfg.markerField))
       .then((data) => {
+        if (lineToken.current !== token) return;
         const mine = (data ? listOf(data) : [])
           .filter((r) => Number(r[lineCfg.parent]) === Number(row.id));
         if (mine.length) {
@@ -843,7 +936,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
             const qm = String(r.barcode || "").match(/#q([0-9.]+)$/);
             if (qm && (r.quantity == null)) { quantity = Number(qm[1]); price = quantity ? price / quantity : price; }
             return { key: lineKey(), id: r.id, item: r[lineCfg.item],
-                     quantity, price, raw: r };
+                     quantity, price, sale_price: r.sale_price, tax: r.tax, raw: r };
           }));
         } else if (markerLines?.length) setLines(markerLines);
         else if (entity.endpoint === "bookings" && row.clinic)
@@ -853,8 +946,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         else setLines([{ ...blankLine(),
           price: Number(row.total_amount || row.amount || row.price || 0) }]);
       })
-      .catch(() => setLines(markerLines?.length ? markerLines : [blankLine()]))
-      .finally(() => setLinesLoading(false));
+      .catch((e) => { if (lineToken.current !== token) return;
+        if (markerLines?.length) setLines(markerLines);
+        else { setLines([blankLine()]); setError(e.message); } })
+      .finally(() => { if (lineToken.current === token) setLinesLoading(false); });
   };
   useEffect(() => {
     if (!prefill) return;
@@ -863,6 +958,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       initial[name] = type === "checkbox" ? name === "is_active" : "";
     setForm({ ...initial, ...prefill });
     setEditing({});
+    if (lineCfg) setLines([blankLine()]);
+    if (isJournal) setLines([blankJournalLine(), blankJournalLine()]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const onLinesChange = useCallback((updater) => {
@@ -881,10 +978,52 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   // sent, no refetch of the list or relation tables afterwards.
   const save = async (e) => {
     e.preventDefault();
+    if (saving) return;
     const missing = (REQUIRED[entity.endpoint] || [])
-      .filter((name) => form[name] === "" || form[name] == null)
+      .filter((name) => form[name] === "" || form[name] == null ||
+        (typeof form[name] === "string" && !form[name].trim()))
       .map((name) => entity.fields.find(([n]) => n === name)?.[1] || name);
     if (missing.length) { setError(`املأ الحقول الإلزامية: ${missing.join("، ")}`); return; }
+    for (const [name, label, type] of entity.fields) {
+      if (type !== "number" || form[name] === "" || form[name] == null) continue;
+      const v = Number(form[name]);
+      if (!Number.isFinite(v)) { setError(`${label}: أدخل رقمًا صحيحًا`); return; }
+      if (v < 0) { setError(`${label}: لا يقبل قيمة سالبة`); return; }
+      if (/(rate|percent)/.test(name) && v > 100) {
+        setError(`${label}: النسبة بين 0 و100`); return; }
+    }
+    if (entity.endpoint === "fiscal-years" && form.start_date && form.end_date &&
+        form.end_date < form.start_date) {
+      setError("تاريخ نهاية السنة المالية قبل بدايتها"); return; }
+    if (entity.endpoint === "currencies" && !(Number(form.exchange_rate) > 0)) {
+      setError("سعر الصرف يجب أن يكون أكبر من صفر"); return; }
+    if (entity.endpoint === "insured-persons" &&
+        Number(form.insurance_rate || 0) + Number(form.company_rate || 0) > 100) {
+      setError("مجموع نسبة التأمين ونسبة الشركة أكبر من 100%"); return; }
+    if (entity.endpoint === "account-balances" && allRows.some((r) =>
+        r.id !== editing.id && Number(r.account) === Number(form.account) &&
+        Number(r.fiscal_year) === Number(form.fiscal_year) &&
+        Number(r.currency) === Number(form.currency))) {
+      setError("يوجد رصيد مسجل لهذا الحساب في نفس السنة والعملة — عدّله بدل إضافة رصيد مكرر"); return; }
+    if (entity.endpoint === "user-permissions" && allRows.some((r) =>
+        r.id !== editing.id && Number(r.user) === Number(form.user) &&
+        Number(r.permission) === Number(form.permission))) {
+      setError("هذه الصلاحية مسندة لهذا المستخدم من قبل"); return; }
+    if (entity.endpoint === "journal-lines") {
+      const d = Number(form.debit || 0), c = Number(form.credit || 0);
+      if ((d > 0) === (c > 0)) {
+        setError("اكتب المبلغ في «مدين» أو «دائن» فقط، ولا تتركهما صفرًا معًا"); return; }
+    }
+    if (isJournal) {
+      if (linesLoading) { setError("انتظر تحميل سطور القيد"); return; }
+      const d = lines.reduce((t, l) => t + Number(l.debit || 0), 0);
+      const c = lines.reduce((t, l) => t + Number(l.credit || 0), 0);
+      if (lines.length < 2 || lines.some((l) => !l.account ||
+          (Number(l.debit || 0) > 0) === (Number(l.credit || 0) > 0))) {
+        setError("القيد يحتاج سطرين على الأقل، وكل سطر مدين أو دائن فقط"); return; }
+      if (!(d > 0) || Math.abs(d - c) > 0.005) {
+        setError(`القيد غير متوازن: المدين ${fmtMoney(d)} والدائن ${fmtMoney(c)}`); return; }
+    }
     if (lineCfg) {
       if (linesLoading) { setError("انتظر تحميل بنود الفاتورة"); return; }
       if (!lines.length || lines.some((l) => !l.item ||
@@ -892,8 +1031,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         setError("أضف بندًا واحدًا على الأقل: اختر البند واكتب كمية أكبر من صفر وسعرًا");
         return; }
       if (Number(form.discount || 0) > invoiceTotals(entity.endpoint, lines, form).subtotal +
-          (entity.endpoint === "purchase-invoices" ? Number(form.tax || 0) : 0)) {
+          invoiceTotals(entity.endpoint, lines, form).tax) {
         setError("الخصم أكبر من إجمالي البنود"); return; }
+      if (Number(form.paid_amount || 0) > invoiceTotals(entity.endpoint, lines, form).net) {
+        setError("المدفوع أكبر من صافي الفاتورة"); return; }
     }
     const body = { ...form };
     for (const [name, , type] of entity.fields) {
@@ -934,12 +1075,12 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
           ? String(body.name).trim() : nextSeq(allRows, "code", PREFIX[entity.endpoint] || "REC");
       }
       if (["items","lab-tests","medicines"].includes(entity.endpoint))
-        body.barcode = nextSeq(allRows, "barcode", "BC");
+        body.barcode = nextSeq(allRows, "barcode", {items:"ITM-BC","lab-tests":"LAB-BC",medicines:"MED-BC"}[entity.endpoint]);
       if (entity.endpoint === "purchase-invoices") body.invoice_no = body.code;
       if (entity.endpoint === "journal-entries") body.reference = body.code;
       if (entity.endpoint === "permissions") body.program_name = body.code.toLowerCase().replaceAll("-", "_");
       if (entity.endpoint === "bookings")
-        body.entry_number = allRows.filter((r) => r.booking_date === body.booking_date).length + 1;
+        body.entry_number = Math.max(0, ...allRows.filter((r) => r.booking_date === body.booking_date).map((r) => Number(r.entry_number || 0))) + 1;
       if (entity.endpoint === "lab-request-items")
         body.barcode = (await relRows("lab-tests")).find((r) => r.id === Number(body.test))?.barcode || "";
       if (entity.endpoint === "pharmacy-invoice-items")
@@ -959,14 +1100,20 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       const t = invoiceTotals(entity.endpoint, lines, body);
       if (entity.endpoint === "bookings") {
         body.amount = t.subtotal; body.net_amount = t.net;
-        if (!body.clinic) body.clinic = Number(lines[0].item);
+        body.clinic = Number(lines[0].item);
       } else if (entity.endpoint === "radiology-requests") {
         body.price = t.subtotal; body.net_amount = t.net;
         body.remaining_amount = Math.max(0, t.net - Number(body.paid_amount || 0));
         body.service = Number(lines[0].item);
       } else {
         body.total_amount = t.subtotal; body.net_amount = t.net;
+        if (entity.endpoint === "purchase-invoices") body.tax = t.tax;
       }
+      if ("paid_amount" in body && !(Number(body.paid_amount) > 0) &&
+          ["نقدًا", "محفظة"].includes(body.payment_type))
+        body.paid_amount = t.net;
+      if (entity.endpoint === "radiology-requests")
+        body.remaining_amount = Math.max(0, t.net - Number(body.paid_amount || 0));
       if (lineCfg.markerField)
         body[lineCfg.markerField] =
           `${stripLinesMarker(body[lineCfg.markerField])} ${encodeLinesMarker(lines)}`.trim();
@@ -976,6 +1123,30 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       if (ep && Number(body.source_id) > 0 &&
           !String(body.description || "").includes(`[مصدر ${ep}#${body.source_id}]`))
         body.description = `${body.description || ""} [مصدر ${ep}#${body.source_id}]`.trim();
+    }
+    if (entity.endpoint === "chart-accounts" && editing.id &&
+        Number(body.parent || 0) !== Number(editing.parent || 0)) {
+      if (allRows.some((r) => Number(r.parent) === Number(editing.id))) {
+        setError("لا يمكن نقل حساب له حسابات فرعية — انقل الفرعية أولًا حتى لا تختل الأرقام والمستويات"); return; }
+      const parent = allRows.find((r) => r.id === Number(body.parent)) || null;
+      if (parent && Number(parent.level) >= 6) {
+        setError("لا يمكن النقل تحت حساب من المستوى السادس"); return; }
+      body.code = nextChartCode(allRows.filter((r) => r.id !== editing.id), parent);
+      body.level = parent ? Number(parent.level) + 1 : 1;
+    }
+    if (entity.endpoint === "permissions" && editing.id && body.parent) {
+      let cur = allRows.find((r) => r.id === Number(body.parent));
+      const seen = new Set();
+      while (cur && !seen.has(cur.id)) {
+        if (cur.id === editing.id) { setError("لا يمكن أن تكون الصلاحية أبًا لنفسها أو لأحد أبنائها"); return; }
+        seen.add(cur.id);
+        cur = allRows.find((r) => r.id === Number(cur.parent));
+      }
+    }
+    if (isJournal && SOURCE_TYPES[body.source_type] && Number(body.source_id) > 0) {
+      const srcRows = await relRows(SOURCE_TYPES[body.source_type]);
+      if (!srcRows.some((r) => r.id === Number(body.source_id))) {
+        setError("رقم المصدر غير موجود في مستندات هذا النوع — تحقق من الرقم"); return; }
     }
     delete body.user_number;
     const isEdit = Boolean(editing.id);
@@ -991,9 +1162,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     setAllRows((rs) => { const n=isEdit
       ? rs.map((r) => (r.id === tempId ? optimistic : r))
       : [optimistic, ...rs]; pageCache.set(entity.endpoint,n); return n; });
-    setEditing(null);
-    setError("");
-    notify(isEdit ? "تم حفظ التعديل" : "تمت الإضافة");
+    setSaving(true);
     try {
       const saved = isEdit
         ? await request(`/${entity.endpoint}/${editing.id}/`,
@@ -1005,7 +1174,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
           listOf(await childRequest(`/${lineCfg.catalog}/?page_size=500`)
             .catch(() => ({ results: [] })) || { results: [] });
         for (const id of deletedLineIds)
-          await childRequest(`/${lineCfg.child}/${id}/`, { method: "DELETE" });
+          await childRequest(`/${lineCfg.child}/${id}/`, { method: "DELETE" },
+            Boolean(lineCfg.markerField));
         for (const line of lines) {
           const found = catalog.find((c) => c.id === Number(line.item));
           const payload = { [lineCfg.parent]: saved.id,
@@ -1013,29 +1183,91 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
             quantity: Number(line.quantity),
             [lineCfg.priceKey]: Number(line.price) };
           if (entity.endpoint === "purchase-invoices") {
-            payload.sale_price = Number(line.raw?.sale_price ?? found?.sale_price ?? 0);
-            payload.tax = Number(line.raw?.tax || 0);
+            payload.sale_price = Number(line.sale_price ?? line.raw?.sale_price ?? found?.sale_price ?? 0);
+            payload.tax = Number(line.tax ?? line.raw?.tax ?? 0);
           }
           if (["lab-requests", "pharmacy-invoices"].includes(entity.endpoint))
             payload.barcode = found?.barcode || line.raw?.barcode || "";
           if (line.id)
             await childRequest(`/${lineCfg.child}/${line.id}/`,
-              { method: "PATCH", body: JSON.stringify(payload) });
+              { method: "PATCH", body: JSON.stringify(payload) },
+              Boolean(lineCfg.markerField));
           else
             await childRequest(`/${lineCfg.child}/`,
-              { method: "POST", body: JSON.stringify(payload) });
+              { method: "POST", body: JSON.stringify(payload) },
+              Boolean(lineCfg.markerField));
         }
         pageCache.delete(lineCfg.child); optionsCache.delete(lineCfg.child);
         rowsCache.delete(lineCfg.child);
       }
+      if (isJournal && saved?.id) {
+        for (const id of deletedLineIds)
+          await childRequest(`/journal-lines/${id}/`, { method: "DELETE" });
+        for (const line of lines) {
+          const payload = { entry: saved.id, account: Number(line.account),
+            debit: Number(line.debit || 0), credit: Number(line.credit || 0),
+            note: line.note || "" };
+          if (line.id)
+            await childRequest(`/journal-lines/${line.id}/`,
+              { method: "PATCH", body: JSON.stringify(payload) });
+          else
+            await childRequest(`/journal-lines/`,
+              { method: "POST", body: JSON.stringify(payload) });
+        }
+        pageCache.delete("journal-lines"); optionsCache.delete("journal-lines");
+        rowsCache.delete("journal-lines");
+      }
+      // Standalone line screens: recalculate the parent header so totals
+      // never go stale when a line is added/edited outside the invoice.
+      const CHILD_PARENT = {
+        "booking-items": ["bookings", "booking", "clinic", "price"],
+        "radiology-request-items": ["radiology-requests", "request", "service", "price"],
+        "lab-request-items": ["lab-requests", "request", "test", "price"],
+        "pharmacy-invoice-items": ["pharmacy-invoices", "invoice", "medicine", "sale_price"],
+        "purchase-invoice-items": ["purchase-invoices", "invoice", "item", "purchase_price"] };
+      if (CHILD_PARENT[entity.endpoint]) {
+        const [parentEp, parentKey, , priceKey] = CHILD_PARENT[entity.endpoint];
+        const parentId = Number(saved?.[parentKey] || body[parentKey]);
+        const siblings = listOf(await childRequest(
+          `/${entity.endpoint}/?page_size=500`, {}, true) || { results: [] })
+          .filter((r) => Number(r[parentKey]) === parentId);
+        const subtotal = siblings.reduce((t, r) =>
+          t + Number(r.quantity ?? 1) * Number(r[priceKey] || 0), 0);
+        const parents = await relRows(parentEp);
+        const parent = parents.find((r) => r.id === parentId);
+        if (parent) {
+          const discount = Number(parent.discount || 0);
+          const tax = parentEp === "purchase-invoices"
+            ? siblings.reduce((t, r) => t + Number(r.tax || 0), 0) : 0;
+          const net = Math.max(0, subtotal - discount + tax);
+          const patch = parentEp === "bookings"
+            ? { amount: subtotal, net_amount: net }
+            : parentEp === "radiology-requests"
+              ? { price: subtotal, net_amount: net,
+                  remaining_amount: Math.max(0, net - Number(parent.paid_amount || 0)) }
+              : { total_amount: subtotal, net_amount: net,
+                  ...(parentEp === "purchase-invoices" ? { tax } : {}) };
+          await request(`/${parentEp}/${parentId}/`,
+            { method: "PATCH", body: JSON.stringify(patch) });
+          pageCache.delete(parentEp); optionsCache.delete(parentEp);
+          rowsCache.delete(parentEp);
+        }
+      }
       setAllRows((rs) => { const n=rs.map((r) =>
         r.id === tempId ? { ...optimistic, ...saved } : r);
         pageCache.set(entity.endpoint,n); return n; });
+      if (optionsCache.has(entity.endpoint))
+        optionsCache.set(entity.endpoint, isEdit
+          ? optionsCache.get(entity.endpoint).map((r) => r.id === saved.id ? { ...r, ...saved } : r)
+          : [saved, ...optionsCache.get(entity.endpoint)]);
+      setEditing(null);
+      setError("");
+      notify(isEdit ? "تم حفظ التعديل" : "تمت الإضافة");
     } catch (err) {
       setAllRows(prevRows); pageCache.set(entity.endpoint,prevRows);
       setEditing(prevEditing);
       setError(err.message);
-    }
+    } finally { setSaving(false); }
   };
 
   const remove = async (row) => {
@@ -1043,9 +1275,13 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     const prevRows = allRows;
     setAllRows((rs) => { const n=rs.filter((r) => r.id !== row.id);
       pageCache.set(entity.endpoint,n); return n; });
-    notify("تم الحذف");
     try {
       await request(`/${entity.endpoint}/${row.id}/`, { method: "DELETE" });
+      if (optionsCache.has(entity.endpoint))
+        optionsCache.set(entity.endpoint,
+          optionsCache.get(entity.endpoint).filter((r) => r.id !== row.id));
+      rowsCache.delete(entity.endpoint);
+      notify("تم الحذف");
     } catch (err) {
       setAllRows(prevRows); pageCache.set(entity.endpoint,prevRows);
       setError(err.message);
@@ -1055,7 +1291,13 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const cell = (row, [name, , type]) => {
     if (type === "relation") return row[`${name}_label`] || "—";
     const value = row[name];
-    if (typeof value === "boolean") return value ? "نشط" : "غير نشط";
+    if (typeof value === "boolean") {
+      if (name === "is_posted") return value ? "مرحّل" : "غير مرحّل";
+      if (name === "is_closed") return value ? "مغلقة" : "مفتوحة";
+      if (name === "is_staff") return value ? "موظف إدارة" : "مستخدم";
+      if (name.startsWith("can_")) return value ? "مسموح" : "غير مسموح";
+      return value ? "نشط" : "غير نشط";
+    }
     if (value != null && value !== "" && !Number.isNaN(Number(value)) &&
         ["debit","credit"].includes(name))
       return Number(value).toLocaleString("en-US");
@@ -1094,7 +1336,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
             {rows.slice(0, visible).map((row) => (
               <tr key={row.id}>
                 {columns.map((field) => (
-                  <td key={field[0]} style={entity.endpoint === "chart-accounts" && field[0] === "name" ? {paddingInlineStart: `${8 + (Number(row.level||1)-1)*18}px`} : undefined}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
+                  <td key={field[0]} style={entity.endpoint === "chart-accounts" && field[0] === "name" ? {paddingInlineStart: `${8 + (Number(row.level||1)-1)*18}px`} : undefined}>{field[2] === "checkbox" ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
                 <td className="actions">
                   {(SOURCE_ENDPOINTS.includes(entity.endpoint) ||
                     ["journal-entries", "chart-accounts"].includes(entity.endpoint)) && (
@@ -1133,6 +1375,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
                 <span aria-hidden="true">→</span> رجوع
               </button>
             </div>
+            {error && <div className="alert" role="alert">{error}</div>}
             <div className="form-grid">
               {entity.fields
                 .filter(([name]) => !lineCfg?.hide.includes(name))
@@ -1144,10 +1387,14 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
                 <InvoiceLines endpoint={entity.endpoint} lines={lines}
                               setLines={onLinesChange} form={form}
                               loading={linesLoading} />)}
+              {isJournal && (
+                <JournalLines lines={lines} setLines={onLinesChange}
+                              loading={linesLoading} />)}
             </div>
             <div className="modal-actions">
               <button type="submit" className="primary"
-                      disabled={Boolean(lineCfg && linesLoading)}>حفظ</button>
+                      disabled={saving || Boolean((lineCfg || isJournal) && linesLoading)}>
+                {saving ? "جارٍ الحفظ…" : "حفظ"}</button>
               <button type="button" className="back-btn" onClick={() => setEditing(null)}><span aria-hidden="true">→</span> رجوع</button>
             </div>
           </form>
@@ -1638,8 +1885,8 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     setPatientId(String(pid || "")); setPatientKind(kind); setTab("patient-statement");
   };
   const paidOf = (r, net) => {
-    if (r.paid_amount != null && r.paid_amount !== "")
-      return Math.min(net, Math.max(0, Number(r.paid_amount || 0)));
+    if (Number(r.paid_amount || 0) > 0)
+      return Math.min(net, Number(r.paid_amount));
     return ["نقدًا", "محفظة"].includes(r.payment_type) ? net : 0;
   };
   const personOf = (kind, r) => {
@@ -1745,7 +1992,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
             price: total, amount: total, note }]; })(),
         total, discount, net, paid, remaining: Math.max(0,
           Number(r.remaining_amount ?? (net - paid))),
-        insuranceRate: 0, paymentType: r.payment_type, ...personOf("radiology", r) });
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, ...personOf("radiology", r) });
     }
     if (!pid) for (const r of (data["purchase-invoices"] || [])
         .filter((x) => inPeriod(x.invoice_date))) {
@@ -1809,6 +2056,11 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
             <td className="num">+{fmtMoney(m.tax)}</td></tr>}
           <tr className="totals-row"><td>الصافي</td><td></td><td></td>
             <td className="num">{fmtMoney(m.net)}</td></tr>
+          {m.insuranceRate > 0 && <>
+            <tr><td>على التأمين ({m.insuranceRate}%)</td><td></td><td></td>
+              <td className="num">{fmtMoney(Math.round(m.net * m.insuranceRate) / 100)}</td></tr>
+            <tr><td>على المريض</td><td></td><td></td>
+              <td className="num">{fmtMoney(m.net - Math.round(m.net * m.insuranceRate) / 100)}</td></tr></>}
           <tr><td>المدفوع</td><td></td><td></td>
             <td className="num">{fmtMoney(m.paid)}</td></tr>
           <tr className={m.remaining > 0 ? "gl-parent" : ""}><td>المتبقي</td><td></td><td></td>
@@ -2020,7 +2272,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     for (const it of items) {
       if (!rows.some((r) => r.id === it.request)) continue;
       const g = byTest.get(it.test) || { test: it.test, count: 0, amount: 0 };
-      g.count += 1; g.amount += Number(it.price || 0); byTest.set(it.test, g);
+      g.count += Number(it.quantity ?? 1); g.amount += Number(it.quantity ?? 1) * Number(it.price || 0); byTest.set(it.test, g);
     }
     body = (<>
       <div className="page-help">كشف حركات المختبر والتحاليل: {rows.length} طلب —
@@ -2036,7 +2288,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           return <tr key={r.id}>
             <td>{docBtn("lab-requests", r)}</td><td>{r.request_date}</td>
             <td>{nameOf("patients", r.patient)} <button className="link-btn no-print" onClick={() => openPatientStatement(r.patient, "lab")}>كشف المريض</button></td><td>{nameOf("doctors", r.doctor)}</td>
-            <td>{its.length ? its.map((i) => `${nameOf("lab-tests", i.test)} (${fmtMoney(i.price)})`).join("، ") : "—"}</td>
+            <td>{its.length ? its.map((i) => `${nameOf("lab-tests", i.test)} × ${i.quantity ?? 1} (${fmtMoney(i.price)})`).join("، ") : "—"}</td>
             <td>{res.length ? res.map((x) =>
               `${nameOf("lab-tests", x.test)}: ${x.result || "—"}`).join("، ") : "لا نتيجة بعد"}</td>
             <td>{r.payment_type || "—"}</td>

@@ -2,7 +2,7 @@
 from django.db import models
 
 from apps.accounting.models import (ChartAccount, Customer, InsuranceCompany,
-                                    Supplier)
+                                    PaymentMethod, Supplier)
 from apps.clinic.models import Doctor, Patient
 from apps.common import MONEY, PERCENT, Coded, TimeStamped, next_code
 
@@ -54,6 +54,11 @@ class RadiologyRequest(Coded):
     insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
                                           related_name="radiology_requests",
                                           verbose_name="شركة التأمين", **PROTECT)
+    payment_method = models.ForeignKey(PaymentMethod, null=True, blank=True,
+                                       related_name="radiology_requests",
+                                       verbose_name="طريقة الدفع", **PROTECT)
+    insurance_pay_rate = models.DecimalField(
+        verbose_name="نسبة دفع التأمين %", **PERCENT)
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):
@@ -161,6 +166,19 @@ class LabRequest(Coded):
     insurance_pay_rate = models.DecimalField(
         verbose_name="نسبة دفع التأمين %", **PERCENT)
     net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
+    customer = models.ForeignKey(Customer, null=True, blank=True,
+                                 related_name="lab_requests",
+                                 verbose_name="العميل (آجل)", **PROTECT)
+    insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
+                                          related_name="lab_requests",
+                                          verbose_name="شركة التأمين", **PROTECT)
+    payment_method = models.ForeignKey(PaymentMethod, null=True, blank=True,
+                                       related_name="lab_requests",
+                                       verbose_name="طريقة الدفع", **PROTECT)
+    paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
+    status = models.CharField(max_length=20, default="تحت الطلب",
+                              verbose_name="الحالة")
+    notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):
         verbose_name = "طلب فحص"
@@ -180,7 +198,7 @@ class LabRequestItem(TimeStamped):
     test = models.ForeignKey(LabTest, related_name="request_items",
                              verbose_name="الفحص", **PROTECT)
     barcode = models.CharField(max_length=60, blank=True, verbose_name="الباركود")
-    quantity = models.DecimalField(default=1, verbose_name="الكمية", **MONEY)
+    quantity = models.DecimalField(max_digits=18, decimal_places=2, default=1, verbose_name="الكمية")
     price = models.DecimalField(verbose_name="السعر", **MONEY)
 
     class Meta:

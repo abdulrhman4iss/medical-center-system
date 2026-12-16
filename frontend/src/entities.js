@@ -113,7 +113,7 @@ export const GROUPS = [
       rel("warehouse", "المخزن", "warehouses"),
       rel("currency", "العملة", "currencies"),
       n("discount", "الخصم"), n("tax", "الضريبة"),
-      auto("total_amount", "الإجمالي (تلقائي)"), auto("net_amount", "الصافي (تلقائي)"), ta("notes", "ملاحظات"), active]],
+      auto("total_amount", "الإجمالي (تلقائي)"), auto("net_amount", "الصافي (تلقائي)"), n("paid_amount", "المدفوع"), ta("notes", "ملاحظات"), active]],
     ["purchase-invoice-items", "بنود فواتير الشراء", [
       rel("invoice", "الفاتورة", "purchase-invoices"),
       rel("item", "الصنف", "items"), n("quantity", "الكمية"),
@@ -168,7 +168,7 @@ export const GROUPS = [
       auto("entry_number", "رقم الدخول اليومي (تلقائي)"), auto("amount", "الإجمالي (تلقائي)"),
       n("discount", "الخصم"),
       n("insurance_pay_rate", "نسبة دفع التأمين %"),
-      auto("net_amount", "الصافي (تلقائي)"),
+      auto("net_amount", "الصافي (تلقائي)"), n("paid_amount", "المدفوع"),
       sel("status", "الحالة",
           ["حجز", "عند الطبيب", "الصيدلية", "الأشعة", "المختبر",
            "استكمال", "ملغي"]),
@@ -204,6 +204,8 @@ export const GROUPS = [
       sel("status", "الحالة", ["تحت الطلب", "نُفّذ", "أُلغي"]),
       rel("customer", "العميل", "customers"),
       rel("insurance_company", "شركة التأمين", "insurance-companies"),
+      rel("payment_method", "طريقة الدفع", "payment-methods"),
+      n("insurance_pay_rate", "نسبة دفع التأمين %"),
       ta("notes", "ملاحظات"), active]],
     ["radiology-request-items", "بنود طلبات الأشعة", [
       rel("request", "طلب الأشعة", "radiology-requests"),
@@ -228,7 +230,13 @@ export const GROUPS = [
     ["lab-requests", "طلبات الفحص", [
       code, d("request_date", "تاريخ الطلب"),
       rel("doctor", "الطبيب الطالب", "doctors"),
-      rel("patient", "المريض", "patients"), payType, ...totals, active]],
+      rel("patient", "المريض", "patients"), payType,
+      rel("customer", "العميل (آجل)", "customers"),
+      rel("insurance_company", "شركة التأمين", "insurance-companies"),
+      rel("payment_method", "طريقة الدفع", "payment-methods"),
+      ...totals, n("paid_amount", "المدفوع"),
+      sel("status", "الحالة", ["تحت الطلب", "نُفّذ", "أُلغي"]),
+      ta("notes", "ملاحظات"), active]],
     ["lab-request-items", "بنود طلبات الفحص", [
       rel("request", "طلب الفحص", "lab-requests"),
       rel("test", "الفحص", "lab-tests"), auto("barcode", "الباركود (تلقائي)"),
@@ -260,7 +268,13 @@ export const GROUPS = [
     ["pharmacy-invoices", "فواتير الصيدلية", [
       code, d("invoice_date", "تاريخ الفاتورة"),
       rel("doctor", "الطبيب", "doctors"),
-      rel("patient", "المريض", "patients"), payType, ...totals, active]],
+      rel("patient", "المريض", "patients"), payType,
+      rel("customer", "العميل (آجل)", "customers"),
+      rel("insurance_company", "شركة التأمين", "insurance-companies"),
+      rel("payment_method", "طريقة الدفع", "payment-methods"),
+      ...totals, n("paid_amount", "المدفوع"),
+      sel("status", "الحالة", ["مصروفة", "مرتجعة", "ملغاة"]),
+      ta("notes", "ملاحظات"), active]],
     ["pharmacy-invoice-items", "بنود فواتير الصيدلية", [
       rel("invoice", "الفاتورة", "pharmacy-invoices"),
       rel("medicine", "العلاج", "medicines"), auto("barcode", "الباركود (تلقائي)"),

@@ -409,6 +409,7 @@ class PurchaseInvoice(Coded):
     tax = models.DecimalField(verbose_name="الضريبة", **MONEY)
     total_amount = models.DecimalField(verbose_name="الإجمالي", **MONEY)
     net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
+    paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):

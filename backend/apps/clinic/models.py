@@ -113,6 +113,7 @@ class Booking(Coded):
     insurance_pay_rate = models.DecimalField(
         verbose_name="نسبة دفع التأمين %", **PERCENT)
     net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
+    paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
     status = models.CharField(max_length=20, choices=STATUS, default="حجز",
                               verbose_name="الحالة")
     initial_diagnosis = models.TextField(blank=True, verbose_name="التشخيص الأولي")
@@ -124,8 +125,9 @@ class Booking(Coded):
 
     def save(self, *args, **kwargs):
         if not self.pk:
-            self.entry_number = Booking.objects.filter(
-                booking_date=self.booking_date).count() + 1
+            last = Booking.objects.filter(
+                booking_date=self.booking_date).order_by("-entry_number").first()
+            self.entry_number = (last.entry_number if last else 0) + 1
         self.net_amount = max(self.amount - self.discount, 0)
         super().save(*args, **kwargs)
 

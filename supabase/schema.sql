@@ -878,6 +878,23 @@ create index if not exists account_balances_currency_idx on public.account_balan
 create index if not exists journal_entries_currency_idx on public.journal_entries (currency);
 alter table public.journal_entries add column if not exists source_type varchar(50) default 'يدوي' not null;
 alter table public.journal_entries add column if not exists source_id bigint;
+-- Payer/paid fields so every operation invoice is complete (audit loop).
+alter table public.bookings add column if not exists paid_amount numeric(18,2) default 0 not null;
+alter table public.purchase_invoices add column if not exists paid_amount numeric(18,2) default 0 not null;
+alter table public.radiology_requests add column if not exists payment_method bigint references public.payment_methods(id) on delete restrict;
+alter table public.radiology_requests add column if not exists insurance_pay_rate numeric(5,2) default 0 not null;
+alter table public.lab_requests add column if not exists customer bigint references public.customers(id) on delete restrict;
+alter table public.lab_requests add column if not exists insurance_company bigint references public.insurance_companies(id) on delete restrict;
+alter table public.lab_requests add column if not exists payment_method bigint references public.payment_methods(id) on delete restrict;
+alter table public.lab_requests add column if not exists paid_amount numeric(18,2) default 0 not null;
+alter table public.lab_requests add column if not exists status varchar(20) default 'تحت الطلب' not null;
+alter table public.lab_requests add column if not exists notes text default '' not null;
+alter table public.pharmacy_invoices add column if not exists customer bigint references public.customers(id) on delete restrict;
+alter table public.pharmacy_invoices add column if not exists insurance_company bigint references public.insurance_companies(id) on delete restrict;
+alter table public.pharmacy_invoices add column if not exists payment_method bigint references public.payment_methods(id) on delete restrict;
+alter table public.pharmacy_invoices add column if not exists paid_amount numeric(18,2) default 0 not null;
+alter table public.pharmacy_invoices add column if not exists status varchar(20) default 'مصروفة' not null;
+alter table public.pharmacy_invoices add column if not exists notes text default '' not null;
 create index if not exists journal_entries_source_idx on public.journal_entries (source_type, source_id);
 create index if not exists journal_lines_entry_idx on public.journal_lines (entry);
 create index if not exists journal_lines_account_idx on public.journal_lines (account);
