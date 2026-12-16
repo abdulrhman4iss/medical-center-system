@@ -936,6 +936,7 @@ function ReportIcon({ name }) {
     booking: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4M16 3v4M8 15h3M8 18h5" /></>,
     lab: <><path d="M10 3h4M11 3v6l-5.5 9A2.4 2.4 0 0 0 7.6 21h8.8a2.4 2.4 0 0 0 2.1-3L13 9V3" /><path d="M8.5 15h7" /></>,
     pharmacy: <><path d="M12 4v16M4 12h16" /><rect x="4" y="4" width="16" height="16" rx="4" /></>,
+    invoice: <><path d="M6 3h12v18l-2-1.4L14 21l-2-1.4L10 21l-2-1.4L6 21Z" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
     patient: <><circle cx="12" cy="8" r="3.6" /><path d="M5 20c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5" /></>,
     radiology: <><rect x="4" y="4" width="16" height="16" rx="3" /><circle cx="12" cy="12" r="3.2" /><path d="M12 4v3M12 17v3M4 12h3M17 12h3" /></>,
   };
@@ -968,6 +969,10 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
   const [patientId, setPatientId] = useState(trace?.patientId || "");
   const [patientKind, setPatientKind] = useState(trace?.patientKind || "all");
   const [printMovement, setPrintMovement] = useState("");
+  const [invDept, setInvDept] = useState("all");
+  const [invPerson, setInvPerson] = useState("");
+  const [invStatus, setInvStatus] = useState("all");
+  const [invSearch, setInvSearch] = useState("");
 
   useEffect(() => {
     const eps = ["chart-accounts", "account-balances", "journal-entries",
@@ -975,7 +980,8 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       "patients", "doctors", "clinics", "payment-methods",
       "lab-tests", "lab-request-items", "lab-results",
       "medicines", "pharmacy-invoice-items",
-      "radiology-services", "radiology-results"];
+      "radiology-services", "radiology-results",
+      "suppliers", "items", "purchase-invoice-items"];
     Promise.all(eps.map((ep) => request(`/${ep}/?page_size=500`)
       .then((d) => [ep, listOf(d)]).catch(() => [ep, []])))
       .then((pairs) => {
@@ -1081,6 +1087,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     ["gl", "gl", "الأستاذ العام", "أرصدة مجمّعة لكل مستوى"],
     ["journal", "journal", "تقرير القيود", "حالة كل قيد وأثره"],
     ["trace", "trace", "تتبع المصدر", "من المستند إلى القيد"],
+    ["invoices", "invoice", "فواتير العمليات", "كل عملية: قسم كامل أو فردي"],
     ["patient-statement", "patient", "كشف مريض", "حركاته وبنودها والمدفوع والمتبقي"],
     ["booking-movements", "booking", "كشف حركات الحجوزات", "الاستقبال والحجز والإيراد"],
     ["lab-movements", "lab", "كشف حركات المختبر والتحاليل", "الطلبات والبنود والنتائج"],
@@ -1398,9 +1405,17 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       return Math.min(net, Math.max(0, Number(r.paid_amount || 0)));
     return ["نقدًا", "محفظة"].includes(r.payment_type) ? net : 0;
   };
+  const personOf = (kind, r) => {
+    if (kind === "purchase") return { personKey: r.supplier ? `supplier:${r.supplier}` : "supplier:none",
+      personLabel: r.supplier ? `المورد: ${nameOf("suppliers", r.supplier)}` : "مورد غير محدد" };
+    if (r.patient) return { personKey: `patient:${r.patient}`,
+      personLabel: nameOf("patients", r.patient) };
+    return { personKey: "walkin",
+      personLabel: kind === "pharmacy" ? "مشتري صيدلية (زائر)" : "بدون مريض محدد" };
+  };
   const patientMovements = (pid) => {
     const mine = (rows, dateKey) => (rows || [])
-      .filter((r) => Number(r.patient) === Number(pid) && inPeriod(r[dateKey]));
+      .filter((r) => (!pid || Number(r.patient) === Number(pid)) && inPeriod(r[dateKey]));
     const out = [];
     for (const r of mine(data.bookings, "booking_date")) {
       const total = Number(r.amount || 0), discount = Number(r.discount || 0);
@@ -1413,7 +1428,8 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
               .filter((x) => x && x !== "—").join(" • "),
         items: [{ name: `خدمة ${nameOf("clinics", r.clinic)}`, qty: 1, price: total, amount: total }],
         total, discount, net, paid, remaining: Math.max(0, net - paid),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type });
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
+        ...personOf("booking", r) });
     }
     for (const r of mine(data["lab-requests"], "request_date")) {
       const its = (data["lab-request-items"] || []).filter((i) => i.request === r.id);
@@ -1430,7 +1446,8 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           note: res.find((x) => x.test === i.test)?.result || "" }))
           : [{ name: "طلب تحليل (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
         total, discount, net, paid, remaining: Math.max(0, net - paid),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type });
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
+        ...personOf("lab", r) });
     }
     for (const r of mine(data["pharmacy-invoices"], "invoice_date")) {
       const its = (data["pharmacy-invoice-items"] || []).filter((i) => i.invoice === r.id);
@@ -1447,7 +1464,8 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           amount: Number(i.quantity || 0) * Number(i.sale_price || 0) }))
           : [{ name: "فاتورة صيدلية (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
         total, discount, net, paid, remaining: Math.max(0, net - paid),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type });
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
+        ...personOf("pharmacy", r) });
     }
     for (const r of mine(data["radiology-requests"], "request_date")) {
       const res = (data["radiology-results"] || []).filter((x) => x.request === r.id);
@@ -1460,10 +1478,28 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           amount: total, note: res.map((x) => x.result).filter(Boolean).join("، ") }],
         total, discount, net, paid, remaining: Math.max(0,
           Number(r.remaining_amount ?? (net - paid))),
-        insuranceRate: 0, paymentType: r.payment_type });
+        insuranceRate: 0, paymentType: r.payment_type, ...personOf("radiology", r) });
     }
-    return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) ||
-      a.key.localeCompare(b.key));
+    if (!pid) for (const r of (data["purchase-invoices"] || [])
+        .filter((x) => inPeriod(x.invoice_date))) {
+      const its = (data["purchase-invoice-items"] || []).filter((i) => i.invoice === r.id);
+      const total = Number(r.total_amount ||
+        its.reduce((t, i) => t + Number(i.quantity || 0) * Number(i.purchase_price || 0), 0));
+      const discount = Number(r.discount || 0), tax = Number(r.tax || 0);
+      const net = Math.max(0, total - discount + tax);
+      const paid = paidOf(r, net);
+      out.push({ key: `purchase-invoices-${r.id}`, kind: "purchase", ep: "purchase-invoices", row: r,
+        title: "فاتورة شراء (مشتريات)", date: r.invoice_date, code: r.invoice_no || r.code,
+        meta: [r.notes].filter(Boolean).join(" • "),
+        items: its.length ? its.map((i) => ({ name: nameOf("items", i.item),
+          qty: Number(i.quantity || 0), price: Number(i.purchase_price || 0),
+          amount: Number(i.quantity || 0) * Number(i.purchase_price || 0) }))
+          : [{ name: "فاتورة شراء (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
+        total, discount, tax, net, paid, remaining: Math.max(0, net - paid),
+        insuranceRate: 0, paymentType: r.payment_type, ...personOf("purchase", r) });
+    }
+    return out.sort((a, b) => (pid ? 1 : -1) *
+      String(a.date).localeCompare(String(b.date)) || a.key.localeCompare(b.key));
   };
   const printOneMovement = (key) => {
     setPrintMovement(key);
@@ -1473,7 +1509,133 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     setTimeout(() => { window.print(); setTimeout(clear, 60000); }, 60);
   };
 
-  if (tab === "patient-statement") {
+  // One printable invoice/statement card for any operation.
+  const movementCard = (m, showPerson = false) => (
+    <article key={m.key}
+      className={`card movement-card ${printMovement === m.key ? "print-this" : ""}`}>
+      <div className="movement-head">
+        <div><b>فاتورة {m.title} — {m.code || `#${m.row.id}`}</b>
+          <small>{showPerson && m.personLabel ? `${m.personLabel} • ` : ""}{m.date}
+            {m.meta ? ` • ${m.meta}` : ""}
+            {m.paymentType ? ` • الدفع: ${m.paymentType}` : ""}
+            {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}
+            {m.remaining > 0 ? " • عليها متبقي" : " • مدفوعة بالكامل"}</small></div>
+        <div className="movement-head-actions no-print">
+          {docBtn(m.ep, m.row)}
+          <button type="button" className="link-btn"
+            onClick={() => printOneMovement(m.key)}>طباعة الفاتورة / PDF</button>
+          {journalCell(m.ep, m.row.id)}
+        </div>
+      </div>
+      <div className="table-wrap"><table>
+        <thead><tr><th>البند</th><th>الكمية</th><th>السعر</th><th>المبلغ</th></tr></thead>
+        <tbody>
+          {m.items.map((i, ix) => <tr key={ix}>
+            <td>{i.name}{i.note ? <small className="movement-note">{i.note}</small> : null}</td>
+            <td>{i.qty}</td><td className="num">{fmtMoney(i.price)}</td>
+            <td className="num">{fmtMoney(i.amount)}</td></tr>)}
+          <tr className="totals-row"><td>الإجمالي</td><td></td><td></td>
+            <td className="num">{fmtMoney(m.total)}</td></tr>
+          {m.discount > 0 && <tr><td>الخصم</td><td></td><td></td>
+            <td className="num">-{fmtMoney(m.discount)}</td></tr>}
+          {m.tax > 0 && <tr><td>الضريبة</td><td></td><td></td>
+            <td className="num">+{fmtMoney(m.tax)}</td></tr>}
+          <tr className="totals-row"><td>الصافي</td><td></td><td></td>
+            <td className="num">{fmtMoney(m.net)}</td></tr>
+          <tr><td>المدفوع</td><td></td><td></td>
+            <td className="num">{fmtMoney(m.paid)}</td></tr>
+          <tr className={m.remaining > 0 ? "gl-parent" : ""}><td>المتبقي</td><td></td><td></td>
+            <td className="num"><b>{fmtMoney(m.remaining)}</b></td></tr>
+        </tbody></table></div>
+    </article>);
+
+  if (tab === "invoices") {
+    const depts = [["all", "كل الأقسام"], ["booking", "الاستقبال والحجز"],
+      ["lab", "المختبر والتحاليل"], ["pharmacy", "الصيدلية"],
+      ["radiology", "الأشعة"], ["purchase", "المشتريات"]];
+    const all = patientMovements(null);
+    const q = invSearch.trim().toLowerCase();
+    const rows = all.filter((m) =>
+      (invDept === "all" || m.kind === invDept) &&
+      (!invPerson || m.personKey === invPerson) &&
+      (invStatus === "all" || (invStatus === "paid" ? m.remaining <= 0 : m.remaining > 0)) &&
+      (!q || `${m.code || ""} ${m.title} ${m.personLabel || ""} ${m.meta || ""} ${m.items.map((i) => i.name).join(" ")}`
+        .toLowerCase().includes(q)));
+    const tot = rows.reduce((t, m) => ({ total: t.total + m.total,
+      discount: t.discount + m.discount, net: t.net + m.net,
+      paid: t.paid + m.paid, remaining: t.remaining + m.remaining }),
+      { total: 0, discount: 0, net: 0, paid: 0, remaining: 0 });
+    const deptStat = (id) => {
+      const r = id === "all" ? all : all.filter((m) => m.kind === id);
+      return { count: r.length, net: r.reduce((t, m) => t + m.net, 0),
+               remaining: r.reduce((t, m) => t + m.remaining, 0) };
+    };
+    const persons = [...new Map(all.map((m) => [m.personKey, m.personLabel])).entries()]
+      .sort((a, b) => String(a[1]).localeCompare(String(b[1]), "ar"));
+    body = (<div className={`patient-stmt ${printMovement ? "single" : ""}`}>
+      <div className="invoice-depts no-print" role="tablist" aria-label="القسم">
+        {depts.map(([id, label]) => { const st = deptStat(id); return (
+          <button key={id} type="button" role="tab" aria-selected={invDept === id}
+            className={`card invoice-dept ${invDept === id ? "active" : ""}`}
+            onClick={() => setInvDept(id)}>
+            <b>{label}</b><span>{st.count} فاتورة</span>
+            <strong>{fmtMoney(st.net)}</strong>
+            <small>{st.remaining > 0 ? `متبقي ${fmtMoney(st.remaining)}` : "لا متبقي"}</small>
+          </button>); })}
+      </div>
+      <div className="card patient-picker no-print">
+        <label className="field"><span>بحث (رقم فاتورة / اسم / بند)</span>
+          <input value={invSearch} onChange={(e) => setInvSearch(e.target.value)}
+            placeholder="ابحث في كل الفواتير…" /></label>
+        <label className="field"><span>الفرد (مريض / مشتري / مورد)</span>
+          <select value={invPerson} onChange={(e) => setInvPerson(e.target.value)}>
+            <option value="">كل الأفراد — القسم كامل</option>
+            {persons.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select></label>
+        <label className="field"><span>حالة الدفع</span>
+          <select value={invStatus} onChange={(e) => setInvStatus(e.target.value)}>
+            <option value="all">الكل</option>
+            <option value="paid">مدفوعة بالكامل</option>
+            <option value="due">عليها متبقي</option>
+          </select></label>
+      </div>
+      <div className="page-help">فواتير العمليات: {rows.length} فاتورة
+        {invDept !== "all" ? ` في ${depts.find((d) => d[0] === invDept)?.[1]}` : " في كل الأقسام"}
+        {invPerson ? ` — ${persons.find(([k]) => k === invPerson)?.[1] || ""}` : " — للقسم كامل"}،
+        بالفترة المختارة من الفلاتر أعلاه: الصافي {fmtMoney(tot.net)}،
+        المدفوع {fmtMoney(tot.paid)}، المتبقي {fmtMoney(tot.remaining)}.
+        كل عملية لها فاتورة: حجز، تحليل، صيدلية (مريض أو مشتري زائر)، أشعة، وشراء من مورد.
+        اطبع فاتورة واحدة من زرها، أو كل المعروض من زر الطباعة/PDF أعلى الصفحة.
+        المدفوع صريح في الأشعة، وفي بقية العمليات النقدي/المحفظة مدفوع كامل والآجل/التأمين متبقٍ.</div>
+      <div className="patient-totals">
+        {[["عدد الفواتير", rows.length], ["الإجمالي", tot.total], ["الخصم", tot.discount],
+          ["الصافي", tot.net], ["المدفوع", tot.paid], ["المتبقي", tot.remaining]]
+          .map(([label, v]) => (
+          <div key={label} className={`card patient-total ${label === "المتبقي" && v > 0 ? "due" : ""}`}>
+            <span>{label}</span><strong>{label === "عدد الفواتير" ? v : fmtMoney(v)}</strong></div>))}
+      </div>
+      <div className="card table-wrap invoice-list"><table>
+        <thead><tr><th>الفاتورة</th><th>القسم</th><th>الفرد</th><th>التاريخ</th>
+          <th>الصافي</th><th>المدفوع</th><th>المتبقي</th><th>الحالة</th><th>إجراء</th></tr></thead>
+        <tbody>{rows.map((m) => <tr key={m.key}>
+          <td>{docBtn(m.ep, m.row)}</td><td>{m.title}</td><td>{m.personLabel}</td>
+          <td>{m.date}</td><td className="num"><b>{fmtMoney(m.net)}</b></td>
+          <td className="num">{fmtMoney(m.paid)}</td>
+          <td className="num">{fmtMoney(m.remaining)}</td>
+          <td><span className={`badge ${m.remaining > 0 ? "warn" : "on"}`}><i/>
+            {m.remaining > 0 ? "عليها متبقي" : "مدفوعة"}</span></td>
+          <td><button type="button" className="link-btn no-print"
+            onClick={() => printOneMovement(m.key)}>طباعة / PDF</button></td></tr>)}
+          {!rows.length && <tr><td colSpan={9} className="empty">
+            لا فواتير بهذه الفلاتر — غيّر القسم أو الفرد أو الفترة.</td></tr>}
+          <tr className="totals-row"><td>الإجمالي ({rows.length})</td><td colSpan={3}></td>
+            <td className="num">{fmtMoney(tot.net)}</td>
+            <td className="num">{fmtMoney(tot.paid)}</td>
+            <td className="num">{fmtMoney(tot.remaining)}</td><td colSpan={2}></td></tr>
+        </tbody></table></div>
+      {rows.map((m) => movementCard(m, true))}
+    </div>);
+  } else if (tab === "patient-statement") {
     const patients = data.patients || [];
     const pid = patientId || (patients[0] ? String(patients[0].id) : "");
     const patient = patients.find((x) => x.id === Number(pid));

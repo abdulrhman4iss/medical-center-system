@@ -895,3 +895,19 @@ aside{will-change:transform}
   .movement-card{break-inside:avoid;border:1px solid #c3d5dd}
   .patient-total{border:1px solid #c3d5dd}
 }
+
+/* Operation invoices: department summary cards + list + printable cards */
+.invoice-depts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:10px;margin-bottom:14px}
+.invoice-dept{text-align:start;padding:13px 15px;cursor:pointer;font:inherit;color:inherit}
+.invoice-dept b{display:block;font-size:15px}
+.invoice-dept span{display:block;color:var(--muted);font-size:12.5px;font-weight:800;margin-top:2px}
+.invoice-dept strong{display:block;font-size:20px;font-variant-numeric:tabular-nums;margin-top:4px}
+.invoice-dept small{display:block;color:var(--muted);font-weight:700}
+.invoice-dept.active{background:var(--grad);color:#fff;border-color:transparent}
+.invoice-dept.active span,.invoice-dept.active small{color:rgba(255,255,255,.85)}
+.invoice-list{margin-bottom:14px}
+@media(max-width:760px){.invoice-depts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media print{
+  .patient-stmt.single .invoice-list{display:none!important}
+  .invoice-dept{border:1px solid #c3d5dd}
+}
