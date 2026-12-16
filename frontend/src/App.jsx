@@ -947,12 +947,13 @@ export default function App() {
       </aside>
       <main>
         <header>
+          <button className="burger" aria-label="القائمة" aria-expanded={menu} onClick={() => setMenu(!menu)}>☰</button>
+          <span className="crumbs">المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
+          <span className="header-spacer" />
           <button type="button" className="back-btn header-back" onClick={goBack}
                   aria-label="رجوع للشاشة السابقة" title="رجوع">
             <span aria-hidden="true">→</span> رجوع
           </button>
-          <button className="burger" aria-label="القائمة" onClick={() => setMenu(!menu)}>☰</button>
-          <span className="crumbs">المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
           <button className="theme-btn" onClick={() => { const v=!dark; setDark(v); localStorage.setItem("mc-theme", v?"dark":"light"); }}>
             {dark ? "☀️ نهاري" : "🌙 ليلي"}
           </button>

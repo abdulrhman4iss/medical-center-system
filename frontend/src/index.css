@@ -396,3 +396,27 @@ html,body{overflow-x:clip!important;width:100%}
   .modal-head .back-btn{padding-inline:12px}
 }
 @media(prefers-reduced-motion:reduce){.back-btn span{transition:none}}
+
+/* Menu stays in place; Back is a separate control on the opposite side */
+@media(min-width:901px){
+  aside{position:fixed;inset-inline-start:0;top:0;bottom:0;height:100dvh;max-height:100dvh;width:276px}
+  main{margin-inline-start:276px;width:calc(100% - 276px)}
+  .burger{display:none!important}
+}
+header{justify-content:flex-start}
+.header-spacer{flex:1 1 auto;min-width:8px}
+.burger{flex:0 0 auto;order:0}
+.crumbs{order:1}
+.header-spacer{order:2}
+.header-back{order:3}
+.theme-btn{order:4;flex:0 0 auto}
+@media(max-width:900px){
+  main{margin-inline-start:0;width:100%}
+  .burger{display:grid!important;place-items:center}
+  header{gap:8px}
+  .header-back{margin-inline-start:auto}
+}
+@media(max-width:430px){
+  .header-back{padding-inline:10px}
+  .theme-btn{padding-inline:8px}
+}
