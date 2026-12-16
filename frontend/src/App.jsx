@@ -364,30 +364,45 @@ function localRequest(path, options = {}) {
 // Table names are the endpoints with '-' -> '_' (see supabase/schema.sql);
 // column names match the Django/API/frontend field names exactly.
 const tableOf = (endpoint) => endpoint.replaceAll("-", "_");
-class SupabaseUnavailable extends Error {}
+// kind "network" = transient (timeout/offline/5xx): retry, then surface an
+// error. kind "schema" = missing table/bad key/RLS: local fallback is only
+// allowed before Supabase has ever answered successfully in this session.
+// A single slow request must never flip the whole session to local seed
+// data (that made dashboard counts drop to the local 95/9/0… values).
+let supabaseEverOk = false;
+class SupabaseUnavailable extends Error {
+  constructor(message, kind = "network") { super(message); this.kind = kind; }
+}
 async function sbFetch(table, query = "", options = {}) {
-  let res;
-  try {
-    res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
-      ...options,
-      headers: {
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
-        "Content-Type": "application/json",
-        ...(options.headers || {}),
-      },
-      signal: AbortSignal.timeout ? AbortSignal.timeout(8000) : undefined,
-    });
-  } catch {
-    throw new SupabaseUnavailable("supabase unreachable");
+  const isGet = !options.method || options.method === "GET";
+  let res, lastErr;
+  for (let attempt = 0; attempt < (isGet ? 3 : 1); attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, attempt * 700));
+    try {
+      res = await fetch(`${SUPABASE_URL}/rest/v1/${table}${query}`, {
+        ...options,
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+        },
+        signal: AbortSignal.timeout ? AbortSignal.timeout(10000) : undefined,
+      });
+    } catch { lastErr = new SupabaseUnavailable("supabase unreachable"); continue; }
+    if (res.status >= 500 && isGet) {
+      lastErr = new SupabaseUnavailable(`supabase ${res.status}`); continue;
+    }
+    break;
   }
+  if (!res || (res.status >= 500 && isGet)) throw lastErr;
   const data = await res.json().catch(() => null);
   if (!res.ok) {
     // Missing schema / bad key / RLS block: fall back to local mode so the
     // system keeps working until schema.sql is run and env vars are set.
     if ([401, 403, 404].includes(res.status) ||
         ["PGRST205", "PGRST202", "42P01", "42501"].includes(data?.code)) {
-      throw new SupabaseUnavailable(data?.message || `supabase ${res.status}`);
+      throw new SupabaseUnavailable(data?.message || `supabase ${res.status}`, "schema");
     }
     if (data?.code === "23503") {
       throw new Error("لا يمكن الحذف أو الحفظ: السجل مرتبط بسجلات أخرى أو العلاقة غير موجودة");
@@ -400,6 +415,7 @@ async function sbFetch(table, query = "", options = {}) {
     const err = new Error(data?.message || data?.hint || `خطأ ${res.status}`);
     err.code = data?.code; throw err;
   }
+  supabaseEverOk = true;
   return { res, data };
 }
 const selectCols = (endpoint) => endpoint === "users"
@@ -465,7 +481,11 @@ function sbSanitize(endpoint, body) {
 async function sbCount(endpoint) {
   const { res } = await sbFetch(tableOf(endpoint), "?select=id&limit=1",
     { headers: { Prefer: "count=exact" } });
-  return Number((res.headers.get("content-range") || "/0").split("/")[1]) || 0;
+  const total = (res.headers.get("content-range") || "").split("/")[1];
+  // A missing/"*" total is unknown, not zero — never report it as 0.
+  if (total == null || total === "*" || Number.isNaN(Number(total)))
+    throw new SupabaseUnavailable("count unavailable");
+  return Number(total);
 }
 async function supabaseRequest(path, options = {}) {
   const [pathname, query = ""] = path.split("?");
@@ -561,6 +581,11 @@ async function request(path, options = {}) {
         // have committed before a timeout, and local success would lie.
         if ((options.method || "GET") !== "GET")
           throw new Error("تعذر تأكيد الحفظ على قاعدة البيانات — لم يُحفظ محليًا. تحقق من الاتصال ثم أعد المحاولة بعد تحديث القائمة");
+        // Transient network failure, or Supabase already worked this
+        // session: keep the real data and surface the error instead of
+        // silently switching every screen to local seed counts.
+        if (e.kind === "network" || supabaseEverOk)
+          throw new Error("تعذر الاتصال بقاعدة البيانات مؤقتًا — بياناتك محفوظة، حدّث الصفحة أو أعد المحاولة");
         localMode = true;
         return localRequest(path, options);
       }
@@ -2582,10 +2607,16 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
 const Dashboard = memo(function Dashboard({ go }) {
   const [data, setData] = useState(dashCache);
   const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
-    request("/dashboard/").then(d=>{dashCache=d;setData(d);prefetchIdle();})
-      .catch((e) => setError(`تعذر الاتصال بالخادم: ${e.message}`));
-  }, []);
+    let live = true;
+    request("/dashboard/")
+      .then(d=>{ if (!live) return; dashCache=d; setData(d); setError(""); prefetchIdle(); })
+      // Keep the last good counts on screen; never replace them with
+      // zeros/local seed values because one request was slow.
+      .catch((e) => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [retry]);
   const cards = [
     ["chart-accounts", "حسابات الدليل المحاسبي", data?.chart_accounts],
     ["account-balances", "أرصدة مسجلة", data?.account_balances],
@@ -2604,7 +2635,9 @@ const Dashboard = memo(function Dashboard({ go }) {
           <p>الأستاذ العام أولًا — المحاسبة والعيادة والأشعة والمختبر والصيدلية والاستقبال في نظام واحد خفيف وسريع.</p></div>
         <div className="hero-orb">✚</div>
       </div>
-      {error && <div className="alert">{error}</div>}
+      {error && <div className="alert">{error}{" "}
+        <button type="button" className="primary small"
+          onClick={() => setRetry((n) => n + 1)}>إعادة المحاولة</button></div>}
       <div className="stats">
         {cards.map(([endpoint, label, value]) => (
           <button key={endpoint} className="card stat" onClick={() => go(endpoint)}>
