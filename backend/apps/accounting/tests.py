@@ -154,3 +154,90 @@ class AssignedScopeTests(APITestCase):
         self.assertEqual(inv.status_code, 201, inv.content)
         self.assertEqual(str(inv.data["paid_amount"]), "500.00")
         self.assertEqual(inv.data["notes"], "حدود")
+
+    def test_inventory_movement_pharmacy_and_purchase(self):
+        from decimal import Decimal
+
+        from apps.accounting.models import Item, PurchaseInvoice
+        from apps.services.models import Medicine, PharmacyInvoice
+
+        supplier = self.client.post(
+            "/api/suppliers/", {"name_ar": "مورد مخزون"}, format="json").data
+        item = self.client.post("/api/items/", {
+            "name_ar": "صنف مخزون", "quantity": "10",
+            "purchase_price": "100", "sale_price": "150"}, format="json").data
+        item2 = self.client.post("/api/items/", {
+            "name_ar": "صنف مخزون ٢", "quantity": "1",
+            "purchase_price": "100", "sale_price": "150"}, format="json").data
+        purchase = self.client.post("/api/purchase-invoices/", {
+            "invoice_date": "2026-01-04", "supplier": supplier["id"]},
+            format="json").data
+        line = self.client.post("/api/purchase-invoice-items/", {
+            "invoice": purchase["id"], "item": item["id"], "quantity": "5",
+            "purchase_price": "100", "sale_price": "150"}, format="json")
+        self.assertEqual(line.status_code, 201, line.content)
+        self.assertEqual(Item.objects.get(pk=item["id"]).quantity, Decimal("15"))
+        line = self.client.patch(
+            f"/api/purchase-invoice-items/{line.data['id']}/",
+            {"quantity": "8"}, format="json")
+        self.assertEqual(line.status_code, 200, line.content)
+        self.assertEqual(Item.objects.get(pk=item["id"]).quantity, Decimal("18"))
+        # Moving the line to another item restores the first, adds to second.
+        line = self.client.patch(
+            f"/api/purchase-invoice-items/{line.data['id']}/",
+            {"item": item2["id"], "quantity": "2"}, format="json")
+        self.assertEqual(line.status_code, 200, line.content)
+        self.assertEqual(Item.objects.get(pk=item["id"]).quantity, Decimal("10"))
+        self.assertEqual(Item.objects.get(pk=item2["id"]).quantity, Decimal("3"))
+        # Deactivate/reactivate, then deleting the invoice cascades safely.
+        self.client.patch(f"/api/purchase-invoices/{purchase['id']}/",
+                          {"is_active": False}, format="json")
+        self.assertEqual(Item.objects.get(pk=item2["id"]).quantity, Decimal("1"))
+        self.client.patch(f"/api/purchase-invoices/{purchase['id']}/",
+                          {"is_active": True}, format="json")
+        self.assertEqual(Item.objects.get(pk=item2["id"]).quantity, Decimal("3"))
+        res = self.client.delete(f"/api/purchase-invoices/{purchase['id']}/")
+        self.assertEqual(res.status_code, 204, res.content)
+        self.assertEqual(Item.objects.get(pk=item2["id"]).quantity, Decimal("1"))
+        self.assertFalse(PurchaseInvoice.objects.filter(pk=purchase["id"]).exists())
+
+        medicine = self.client.post("/api/medicines/", {
+            "name_ar": "علاج مخزون", "quantity": "20",
+            "purchase_price": "500", "sale_price": "750"}, format="json").data
+        invoice = self.client.post("/api/pharmacy-invoices/", {
+            "invoice_date": "2026-01-04", "total_amount": "2250",
+            "discount": "0", "paid_amount": "2250", "status": "مصروفة"},
+            format="json").data
+        sale = self.client.post("/api/pharmacy-invoice-items/", {
+            "invoice": invoice["id"], "medicine": medicine["id"],
+            "quantity": "3", "sale_price": "750"}, format="json")
+        self.assertEqual(sale.status_code, 201, sale.content)
+        self.assertEqual(
+            Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("17"))
+        sale = self.client.patch(
+            f"/api/pharmacy-invoice-items/{sale.data['id']}/",
+            {"quantity": "5"}, format="json")
+        self.assertEqual(sale.status_code, 200, sale.content)
+        self.assertEqual(
+            Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("15"))
+        # Returned restores; dispensing again deducts; delete restores.
+        self.client.patch(f"/api/pharmacy-invoices/{invoice['id']}/",
+                          {"status": "مرتجعة"}, format="json")
+        self.assertEqual(
+            Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("20"))
+        self.client.patch(f"/api/pharmacy-invoices/{invoice['id']}/",
+                          {"status": "مصروفة"}, format="json")
+        self.assertEqual(
+            Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("15"))
+        # Oversell is rejected and changes neither stock nor lines.
+        bad = self.client.post("/api/pharmacy-invoice-items/", {
+            "invoice": invoice["id"], "medicine": medicine["id"],
+            "quantity": "16", "sale_price": "750"}, format="json")
+        self.assertEqual(bad.status_code, 400, bad.content)
+        self.assertEqual(
+            Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("15"))
+        res = self.client.delete(f"/api/pharmacy-invoices/{invoice['id']}/")
+        self.assertEqual(res.status_code, 204, res.content)
+        self.assertEqual(
+            Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("20"))
+        self.assertFalse(PharmacyInvoice.objects.filter(pk=invoice["id"]).exists())

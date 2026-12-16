@@ -1,6 +1,7 @@
 """Radiology, laboratory, pharmacy."""
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
 
@@ -378,6 +379,10 @@ class PharmacyInvoiceItem(TimeStamped):
     class Meta:
         verbose_name = "بند فاتورة صيدلية"
         verbose_name_plural = "بنود فواتير الصيدلية"
+
+    def clean(self):
+        if not self.quantity or self.quantity <= 0:
+            raise ValidationError("كمية بند فاتورة الصيدلية يجب أن تكون أكبر من صفر")
 
     def save(self, *args, **kwargs):
         self.barcode = self.medicine.barcode

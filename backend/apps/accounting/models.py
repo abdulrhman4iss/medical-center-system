@@ -474,6 +474,10 @@ class PurchaseInvoiceItem(TimeStamped):
         verbose_name = "بند فاتورة شراء"
         verbose_name_plural = "بنود فواتير الشراء"
 
+    def clean(self):
+        if not self.quantity or self.quantity <= 0:
+            raise ValidationError("كمية بند فاتورة الشراء يجب أن تكون أكبر من صفر")
+
     @property
     def line_total(self):
         return self.quantity * self.purchase_price

@@ -300,6 +300,9 @@ function localPrepare(db, endpoint, row) {
     throw new Error("دفع التأمين يحتاج نسبة تحمل التأمين أكبر من صفر");
   if (num("insurance_pay_rate") > 0 && row.payment_type && row.payment_type !== "تأمين")
     throw new Error("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين");
+  if (["pharmacy-invoice-items", "purchase-invoice-items"].includes(endpoint) &&
+      !(num("quantity") > 0))
+    throw new Error("كمية بند الفاتورة يجب أن تكون أكبر من صفر");
   return row;
 }
 const totalsByCurrency = (balances, currencies) => {
@@ -313,6 +316,68 @@ const totalsByCurrency = (balances, currencies) => {
   }
   return out;
 };
+
+// ---- Inventory movement (local mode mirrors Supabase triggers/Django) ----
+// Dispensed pharmacy invoice: medicines -= qty. Active purchase invoice:
+// items += qty. Edit/delete/return/cancel/deactivate reverse the old effect
+// exactly; stock never goes negative.
+const INVENTORY_ITEMS = {
+  "pharmacy-invoice-items": { header: "pharmacy-invoices", product: "medicines",
+    productKey: "medicine", sign: -1,
+    counted: (h) => Boolean(h) && h.is_active !== false &&
+      (!String(h?.status || "").trim() || String(h.status).trim() === "مصروفة") },
+  "purchase-invoice-items": { header: "purchase-invoices", product: "items",
+    productKey: "item", sign: 1, counted: (h) => Boolean(h) && h.is_active !== false },
+};
+const INVENTORY_HEADERS = Object.fromEntries(Object.entries(INVENTORY_ITEMS)
+  .map(([child, cfg]) => [cfg.header, { ...cfg, child }]));
+function localInventoryDeltas(db, endpoint, oldRow, newRow) {
+  const deltas = new Map();
+  const add = (product, id, delta) => {
+    if (!id || !delta) return;
+    const key = `${product}:${id}`;
+    deltas.set(key, (deltas.get(key) || 0) + delta);
+  };
+  const itemCfg = INVENTORY_ITEMS[endpoint];
+  if (itemCfg) {
+    const parent = (row) => (db[itemCfg.header] || [])
+      .find((r) => r.id === Number(row?.invoice));
+    if (oldRow && itemCfg.counted(parent(oldRow)))
+      add(itemCfg.product, Number(oldRow[itemCfg.productKey]),
+          -itemCfg.sign * Number(oldRow.quantity || 0));
+    if (newRow && itemCfg.counted(parent(newRow)))
+      add(itemCfg.product, Number(newRow[itemCfg.productKey]),
+          itemCfg.sign * Number(newRow.quantity || 0));
+    return deltas;
+  }
+  const headerCfg = INVENTORY_HEADERS[endpoint];
+  if (headerCfg && oldRow &&
+      headerCfg.counted(oldRow) !== headerCfg.counted(newRow)) {
+    const factor = headerCfg.counted(newRow) ? headerCfg.sign : -headerCfg.sign;
+    for (const line of db[headerCfg.child] || [])
+      if (Number(line.invoice) === Number(oldRow.id))
+        add(headerCfg.product, Number(line[headerCfg.productKey]),
+            factor * Number(line.quantity || 0));
+  }
+  return deltas;
+}
+function applyLocalInventory(db, deltas) {
+  const planned = [];
+  for (const [key, delta] of deltas) {
+    if (!delta) continue;
+    const [product, idText] = key.split(":");
+    const row = (db[product] || []).find((r) => r.id === Number(idText));
+    if (!row) throw new Error("الصنف المرتبط بالمخزون غير موجود");
+    const available = Number(row.quantity || 0);
+    if (available + delta < -0.000001) {
+      if (product === "medicines" && delta < 0)
+        throw new Error(`المخزون لا يكفي لصرف «${row.name_ar}»: المتاح ${available} والمطلوب ${-delta}`);
+      throw new Error(`لا يمكن إرجاع حركة «${row.name_ar}» لأن المخزون سيصبح سالبًا (المتاح ${available}، الإرجاع ${-delta})`);
+    }
+    planned.push([row, available + delta]);
+  }
+  for (const [row, quantity] of planned) row.quantity = quantity;
+}
 function localRequest(path, options = {}) {
   const db = loadDb();
   const [pathname, query = ""] = path.split("?");
@@ -342,19 +407,31 @@ function localRequest(path, options = {}) {
   if (method === "POST") {
     const row = localPrepare(db, endpoint, { ...body, __new: true, id: Math.max(0, ...db[endpoint].map((r) => r.id)) + 1 });
     delete row.__new;
+    applyLocalInventory(db, localInventoryDeltas(db, endpoint, null, row));
     db[endpoint].push(row); saveDb(db); return enrich(db, endpoint, row);
   }
   const idx = db[endpoint].findIndex((r) => r.id === id);
   if (idx < 0) throw new Error("السجل غير موجود");
   if (method === "PATCH") {
-    db[endpoint][idx] = localPrepare(db, endpoint, { ...db[endpoint][idx], ...body, id });
+    const oldRow = db[endpoint][idx];
+    const newRow = localPrepare(db, endpoint, { ...oldRow, ...body, id });
+    applyLocalInventory(db, localInventoryDeltas(db, endpoint, oldRow, newRow));
+    db[endpoint][idx] = newRow;
     saveDb(db); return enrich(db, endpoint, db[endpoint][idx]);
   }
   if (method === "DELETE") {
+    const headerCfg = INVENTORY_HEADERS[endpoint];
     for (const [ep, ent] of Object.entries(ENTITIES))
       for (const [name, , type, extra] of ent.fields)
-        if (type === "relation" && extra === endpoint && (db[ep] || []).some((r) => r[name] === id))
+        if (type === "relation" && extra === endpoint &&
+            !(headerCfg && ep === headerCfg.child) &&
+            (db[ep] || []).some((r) => r[name] === id))
           throw new Error("لا يمكن الحذف: السجل مرتبط بسجلات أخرى");
+    applyLocalInventory(db,
+      localInventoryDeltas(db, endpoint, db[endpoint][idx], null));
+    if (headerCfg)
+      db[headerCfg.child] = (db[headerCfg.child] || [])
+        .filter((r) => Number(r.invoice) !== id);
     db[endpoint].splice(idx, 1); saveDb(db); return {};
   }
   throw new Error("عملية غير مدعومة");
@@ -716,7 +793,7 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing })
                 onChange={(e) => onChange(name, e.target.value ? Number(e.target.value) : null)}>
           <option value="">اختر…</option>
           {options.map((o) => (
-            <option key={o.id} value={o.id}>{labelOf(o)}</option>))}
+            <option key={o.id} value={o.id}>{labelOf(o)}{["medicines", "items"].includes(extra) ? ` — المتاح ${Number(o.quantity || 0)}` : ""}</option>))}
         </select>
       ) : (
         <input type={type === "number" ? "number" : type === "date" ? "date"
@@ -870,7 +947,7 @@ function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
                     onChange={(e) => pick(line, e.target.value)}>
               <option value="">اختر…</option>
               {catalog.map((c) => (
-                <option key={c.id} value={c.id}>{labelOf(c)}</option>))}
+                <option key={c.id} value={c.id}>{labelOf(c)}{["medicines", "items"].includes(cfg.catalog) ? ` — المتاح ${Number(c.quantity || 0)}` : ""}</option>))}
             </select></label>
           <label className="field qty"><span>الكمية</span>
             <input type="number" min="0" step="0.01" value={line.quantity}
@@ -971,6 +1048,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const lineCfg = INVOICE_LINES[entity.endpoint];
   const isJournal = entity.endpoint === "journal-entries";
   const lineToken = useRef(0);
+  const originalLinesRef = useRef([]);
   const columns = useMemo(() => {
     const money = ["amount","total_amount","net_amount","remaining_amount","price","debit","credit","status","is_posted","payment_type"];
     const base = entity.fields.filter(([n]) => n !== "password");
@@ -1007,6 +1085,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     setForm(initial);
     setDeletedLineIds([]);
     setLinesLoadFailed(false);
+    originalLinesRef.current = [];
     setLines([]);
     setError("");
     const token = ++lineToken.current;
@@ -1034,6 +1113,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         const mine = (data ? listOf(data) : [])
           .filter((r) => Number(r[lineCfg.parent]) === Number(row.id));
         if (mine.length) {
+          originalLinesRef.current = mine;
           setLines(mine.map((r) => {
             let quantity = Number(r.quantity ?? 1), price = Number(r[lineCfg.priceKey] || 0);
             const qm = String(r.barcode || "").match(/#q([0-9.]+)$/);
@@ -1061,6 +1141,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       initial[name] = type === "checkbox" ? name === "is_active" : "";
     setForm({ ...initial, ...prefill });
     setEditing({});
+    originalLinesRef.current = [];
     if (lineCfg) setLines([blankLine()]);
     if (isJournal) setLines([blankJournalLine(), blankJournalLine()]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1149,6 +1230,49 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         setError("الخصم أكبر من إجمالي البنود"); return; }
       if (Number(form.paid_amount || 0) > invoiceTotals(entity.endpoint, lines, form).net) {
         setError("المدفوع أكبر من صافي الفاتورة"); return; }
+    }
+    const pharmacyCounted = (row) => Boolean(row) && row.is_active !== false &&
+      (!String(row?.status || "").trim() ||
+       String(row.status).trim() === "مصروفة");
+    if (entity.endpoint === "pharmacy-invoices" && pharmacyCounted(form)) {
+      const catalog = optionsCache.get("medicines") || pageCache.get("medicines") ||
+        listOf(await request(`/medicines/?page_size=500`));
+      const requested = new Map(), available = new Map();
+      for (const line of lines)
+        requested.set(Number(line.item),
+          (requested.get(Number(line.item)) || 0) + Number(line.quantity || 0));
+      for (const med of catalog) available.set(med.id, Number(med.quantity || 0));
+      if (editing.id && pharmacyCounted(editing))
+        for (const line of originalLinesRef.current)
+          available.set(Number(line.medicine),
+            (available.get(Number(line.medicine)) || 0) + Number(line.quantity || 0));
+      for (const [medicineId, qty] of requested) {
+        const med = catalog.find((r) => r.id === medicineId);
+        if (qty > (available.get(medicineId) || 0) + 0.000001) {
+          setError(`المخزون لا يكفي لصرف «${med?.name_ar || medicineId}»: المتاح ${available.get(medicineId) || 0} والمطلوب ${qty}`);
+          return;
+        }
+      }
+    }
+    if (entity.endpoint === "pharmacy-invoice-items") {
+      const [invoices, catalog] = await Promise.all([
+        optionsCache.get("pharmacy-invoices") || pageCache.get("pharmacy-invoices") ||
+          listOf(await request(`/pharmacy-invoices/?page_size=500`)),
+        optionsCache.get("medicines") || pageCache.get("medicines") ||
+          listOf(await request(`/medicines/?page_size=500`))]);
+      const parent = invoices.find((r) => r.id === Number(form.invoice));
+      if (pharmacyCounted(parent)) {
+        const med = catalog.find((r) => r.id === Number(form.medicine));
+        const oldParent = invoices.find((r) => r.id === Number(editing.invoice));
+        const available = Number(med?.quantity || 0) +
+          (editing.id && pharmacyCounted(oldParent) &&
+           Number(editing.medicine) === Number(form.medicine)
+            ? Number(editing.quantity || 0) : 0);
+        if (Number(form.quantity || 0) > available + 0.000001) {
+          setError(`المخزون لا يكفي لصرف «${med?.name_ar || form.medicine}»: المتاح ${available} والمطلوب ${form.quantity}`);
+          return;
+        }
+      }
     }
     if (form.payment_type === "تأمين") {
       if ("insurance_company" in form && !form.insurance_company) {
@@ -1331,6 +1455,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         }
         pageCache.delete(lineCfg.child); optionsCache.delete(lineCfg.child);
         rowsCache.delete(lineCfg.child);
+        if (["pharmacy-invoices", "purchase-invoices"].includes(entity.endpoint)) {
+          pageCache.delete(lineCfg.catalog); optionsCache.delete(lineCfg.catalog);
+          rowsCache.delete(lineCfg.catalog);
+        }
       }
       if (isJournal && saved?.id) {
         for (const id of deletedLineIds)
@@ -1383,6 +1511,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
             { method: "PATCH", body: JSON.stringify(patch) });
           pageCache.delete(parentEp); optionsCache.delete(parentEp);
           rowsCache.delete(parentEp);
+          const stockEp = { "pharmacy-invoice-items": "medicines",
+            "purchase-invoice-items": "items" }[entity.endpoint];
+          if (stockEp) { pageCache.delete(stockEp);
+            optionsCache.delete(stockEp); rowsCache.delete(stockEp); }
         }
       }
       setAllRows((rs) => { const n=rs.map((r) =>
@@ -1413,6 +1545,16 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         optionsCache.set(entity.endpoint,
           optionsCache.get(entity.endpoint).filter((r) => r.id !== row.id));
       rowsCache.delete(entity.endpoint);
+      const stockEp = { "pharmacy-invoices": "medicines",
+        "pharmacy-invoice-items": "medicines",
+        "purchase-invoices": "items",
+        "purchase-invoice-items": "items" }[entity.endpoint];
+      if (stockEp) { pageCache.delete(stockEp);
+        optionsCache.delete(stockEp); rowsCache.delete(stockEp); }
+      const childEp = { "pharmacy-invoices": "pharmacy-invoice-items",
+        "purchase-invoices": "purchase-invoice-items" }[entity.endpoint];
+      if (childEp) { pageCache.delete(childEp);
+        optionsCache.delete(childEp); rowsCache.delete(childEp); }
       notify("تم الحذف");
     } catch (err) {
       setAllRows(prevRows); pageCache.set(entity.endpoint,prevRows);

@@ -54,11 +54,14 @@ if os.getenv("DB_HOST"):
         "PASSWORD": os.getenv("DB_PASSWORD", ""),
         "HOST": os.getenv("DB_HOST", "db"),
         "PORT": os.getenv("DB_PORT", "5432"),
+        # Invoice header + lines + inventory movement commit together.
+        "ATOMIC_REQUESTS": True,
     }}
 else:
     DATABASES = {"default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
+        "ATOMIC_REQUESTS": True,
     }}
 
 AUTH_PASSWORD_VALIDATORS = [

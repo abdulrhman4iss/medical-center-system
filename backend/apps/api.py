@@ -146,6 +146,8 @@ def make_viewset(model):
     def destroy(self, request, *args, **kwargs):
         try:
             return mixins.DestroyModelMixin.destroy(self, request, *args, **kwargs)
+        except DjangoValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
         except (ProtectedError, IntegrityError):
             return Response(
                 {"detail": "لا يمكن الحذف: هذا السجل مرتبط بسجلات أخرى. "
@@ -154,6 +156,8 @@ def make_viewset(model):
     def create(self, request, *args, **kwargs):
         try:
             return mixins.CreateModelMixin.create(self, request, *args, **kwargs)
+        except DjangoValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
         except IntegrityError:
             return Response(
                 {"detail": "قيمة مكررة أو علاقة غير صحيحة — تحقق من البيانات"},
@@ -162,6 +166,8 @@ def make_viewset(model):
     def update(self, request, *args, **kwargs):
         try:
             return mixins.UpdateModelMixin.update(self, request, *args, **kwargs)
+        except DjangoValidationError as exc:
+            return Response({"detail": " ".join(exc.messages)}, status=400)
         except IntegrityError:
             return Response(
                 {"detail": "قيمة مكررة أو علاقة غير صحيحة — تحقق من البيانات"},

@@ -1477,3 +1477,187 @@ do $$ begin
   alter table fiscal_years add constraint fiscal_years_dates_ordered
     check (end_date >= start_date);
 exception when duplicate_object then null; end $$;
+
+-- Inventory movement (idempotent): a dispensed pharmacy invoice decrements
+-- medicines.quantity; an active purchase invoice increments items.quantity.
+-- Editing/deleting a line, returning/cancelling/deactivating a pharmacy
+-- invoice, or deactivating/deleting a purchase invoice reverses exactly the
+-- old effect. Stock can never go negative: an oversell (or reversing a
+-- purchase whose stock was already consumed) raises an Arabic error and
+-- rolls the whole statement back. Existing rows are NOT retro-adjusted:
+-- their quantity is the current stock when these triggers are installed.
+create or replace function public.adjust_inventory_stock(
+  p_table text, p_id bigint, p_delta numeric)
+returns void language plpgsql as $$
+declare current_qty numeric; product_name text;
+begin
+  if p_id is null or coalesce(p_delta, 0) = 0 then return; end if;
+  if p_table = 'medicines' then
+    select quantity, name_ar into current_qty, product_name
+      from public.medicines where id = p_id for update;
+  elsif p_table = 'items' then
+    select quantity, name_ar into current_qty, product_name
+      from public.items where id = p_id for update;
+  else
+    raise exception 'جدول مخزون غير معروف: %', p_table;
+  end if;
+  if not found then
+    raise exception 'الصنف المرتبط بالمخزون غير موجود';
+  end if;
+  if current_qty + p_delta < 0 then
+    if p_delta < 0 and p_table = 'medicines' then
+      raise exception 'المخزون لا يكفي لصرف «%»: المتاح % والمطلوب %',
+        product_name, current_qty, -p_delta;
+    end if;
+    raise exception 'لا يمكن إرجاع حركة «%» لأن المخزون سيصبح سالبًا (المتاح %، الإرجاع %)',
+      product_name, current_qty, -p_delta;
+  end if;
+  if p_table = 'medicines' then
+    update public.medicines set quantity = quantity + p_delta where id = p_id;
+  else
+    update public.items set quantity = quantity + p_delta where id = p_id;
+  end if;
+end;
+$$;
+
+create or replace function public.pharmacy_invoice_counted(
+  p_status text, p_is_active boolean)
+returns boolean language sql immutable as $$
+  select coalesce(p_is_active, true)
+     and coalesce(nullif(btrim(p_status), ''), 'مصروفة') = 'مصروفة'
+$$;
+
+create or replace function public.pharmacy_item_inventory()
+returns trigger language plpgsql as $$
+declare old_counted boolean := false; new_counted boolean := false;
+begin
+  if tg_op in ('INSERT', 'UPDATE') and coalesce(new.quantity, 0) <= 0 then
+    raise exception 'كمية بند فاتورة الصيدلية يجب أن تكون أكبر من صفر';
+  end if;
+  if tg_op in ('UPDATE', 'DELETE') then
+    select public.pharmacy_invoice_counted(status, is_active) into old_counted
+      from public.pharmacy_invoices where id = old.invoice;
+    -- Parent already gone means this delete is the invoice cascade; the
+    -- invoice BEFORE DELETE trigger already restored every line.
+    if old_counted then
+      perform public.adjust_inventory_stock('medicines', old.medicine, old.quantity);
+    end if;
+  end if;
+  if tg_op in ('INSERT', 'UPDATE') then
+    select public.pharmacy_invoice_counted(status, is_active) into new_counted
+      from public.pharmacy_invoices where id = new.invoice;
+    if new_counted then
+      perform public.adjust_inventory_stock('medicines', new.medicine, -new.quantity);
+    end if;
+    return new;
+  end if;
+  return old;
+end;
+$$;
+
+create or replace function public.pharmacy_invoice_inventory()
+returns trigger language plpgsql as $$
+declare line record;
+begin
+  if tg_op = 'DELETE' then
+    if public.pharmacy_invoice_counted(old.status, old.is_active) then
+      for line in
+        select medicine, sum(quantity) as qty
+          from public.pharmacy_invoice_items
+         where invoice = old.id group by medicine order by medicine
+      loop
+        perform public.adjust_inventory_stock('medicines', line.medicine, line.qty);
+      end loop;
+    end if;
+    return old;
+  end if;
+  if public.pharmacy_invoice_counted(old.status, old.is_active)
+     is distinct from public.pharmacy_invoice_counted(new.status, new.is_active) then
+    for line in
+      select medicine, sum(quantity) as qty
+        from public.pharmacy_invoice_items
+       where invoice = old.id group by medicine order by medicine
+    loop
+      perform public.adjust_inventory_stock('medicines', line.medicine,
+        case when public.pharmacy_invoice_counted(new.status, new.is_active)
+             then -line.qty else line.qty end);
+    end loop;
+  end if;
+  return new;
+end;
+$$;
+
+create or replace function public.purchase_item_inventory()
+returns trigger language plpgsql as $$
+declare old_counted boolean := false; new_counted boolean := false;
+begin
+  if tg_op in ('INSERT', 'UPDATE') and coalesce(new.quantity, 0) <= 0 then
+    raise exception 'كمية بند فاتورة الشراء يجب أن تكون أكبر من صفر';
+  end if;
+  if tg_op in ('UPDATE', 'DELETE') then
+    select coalesce(is_active, true) into old_counted
+      from public.purchase_invoices where id = old.invoice;
+    -- Parent already gone means cascade delete; the invoice BEFORE DELETE
+    -- trigger already reversed every line.
+    if old_counted then
+      perform public.adjust_inventory_stock('items', old.item, -old.quantity);
+    end if;
+  end if;
+  if tg_op in ('INSERT', 'UPDATE') then
+    select coalesce(is_active, true) into new_counted
+      from public.purchase_invoices where id = new.invoice;
+    if new_counted then
+      perform public.adjust_inventory_stock('items', new.item, new.quantity);
+    end if;
+    return new;
+  end if;
+  return old;
+end;
+$$;
+
+create or replace function public.purchase_invoice_inventory()
+returns trigger language plpgsql as $$
+declare line record;
+begin
+  if tg_op = 'DELETE' then
+    if coalesce(old.is_active, true) then
+      for line in
+        select item, sum(quantity) as qty
+          from public.purchase_invoice_items
+         where invoice = old.id group by item order by item
+      loop
+        perform public.adjust_inventory_stock('items', line.item, -line.qty);
+      end loop;
+    end if;
+    return old;
+  end if;
+  if coalesce(old.is_active, true) is distinct from coalesce(new.is_active, true) then
+    for line in
+      select item, sum(quantity) as qty
+        from public.purchase_invoice_items
+       where invoice = old.id group by item order by item
+    loop
+      perform public.adjust_inventory_stock('items', line.item,
+        case when coalesce(new.is_active, true) then line.qty else -line.qty end);
+    end loop;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists pharmacy_invoice_items_inventory on public.pharmacy_invoice_items;
+create trigger pharmacy_invoice_items_inventory
+  after insert or update or delete on public.pharmacy_invoice_items
+  for each row execute function public.pharmacy_item_inventory();
+drop trigger if exists pharmacy_invoices_inventory on public.pharmacy_invoices;
+create trigger pharmacy_invoices_inventory
+  before update of status, is_active or delete on public.pharmacy_invoices
+  for each row execute function public.pharmacy_invoice_inventory();
+drop trigger if exists purchase_invoice_items_inventory on public.purchase_invoice_items;
+create trigger purchase_invoice_items_inventory
+  after insert or update or delete on public.purchase_invoice_items
+  for each row execute function public.purchase_item_inventory();
+drop trigger if exists purchase_invoices_inventory on public.purchase_invoices;
+create trigger purchase_invoices_inventory
+  before update of is_active or delete on public.purchase_invoices
+  for each row execute function public.purchase_invoice_inventory();
