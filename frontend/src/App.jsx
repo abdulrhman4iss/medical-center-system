@@ -47,7 +47,57 @@ function seedDb() {
     bal(1,"1210101001",1,5000000,0), bal(2,"1220101001",1,15000000,0), bal(3,"2110101001",1,0,20000000),
     bal(4,"1210101001",2,20000,0), bal(5,"1220101001",2,80000,0), bal(6,"2110101001",2,0,100000),
     bal(7,"1210101001",3,5000,0), bal(8,"1220101001",3,20000,0), bal(9,"2110101001",3,0,25000)];
+  // حركات نموذجية مترابطة: حجز + مختبر/تحاليل + صيدلية، ولكل حركة قيد
+  // مرحّل مصدره المستند، فيظهر أثرها في الأستاذ والميزانية العمومية.
+  db["chart-accounts"].push(
+    leaf(100, "4110101001", "إيرادات الحجوزات والعيادات — رصيد", "4110101"),
+    leaf(101, "4110101002", "إيرادات المختبر والتحاليل — رصيد", "4110101"),
+    leaf(102, "4110101003", "إيرادات الصيدلية — رصيد", "4110101"));
+  db.clinics = [{ id: 1, code: "CLN-0001", name_ar: "باطنية (نموذجي)", name_en: "Internal Medicine", price: 5000, is_active: true }];
+  db.doctors = [{ id: 1, code: "DOC-0001", name_ar: "طبيب نموذجي", name_en: "Sample Doctor", specialty: "باطنية", clinic: 1, is_active: true }];
+  db.patients = [{ id: 1, code: "PAT-0001", name_ar: "مريض نموذجي", name_en: "Sample Patient", patient_type: "فردي", is_active: true }];
+  db.bookings = [
+    { id: 1, code: "BKG-0001", booking_date: "2026-12-16", booking_time: "10:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 1, amount: 5000, discount: 0, insurance_pay_rate: 0, net_amount: 5000, status: "استكمال", initial_diagnosis: "حركة نموذجية — باطنية", is_active: true },
+    { id: 2, code: "BKG-0002", booking_date: "2026-12-16", booking_time: "11:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 2, amount: 5000, discount: 500, insurance_pay_rate: 0, net_amount: 4500, status: "استكمال", initial_diagnosis: "حركة نموذجية — مراجعة", is_active: true }];
+  db["lab-groups"] = [{ id: 1, code: "LGR-0001", name_ar: "تحاليل الدم (نموذجي)", name_en: "Blood Tests", group_type: "مختبر", is_active: true }];
+  db["lab-tests"] = [
+    { id: 1, code: "LAB-0001", barcode: "BC-0001", name_ar: "صورة دم كاملة", name_en: "CBC", price: 3000, sample_type: "دم", normal_range: "حسب العمر والجنس", group: 1, is_active: true },
+    { id: 2, code: "LAB-0002", barcode: "BC-0002", name_ar: "سكر صائم", name_en: "FBS", price: 1500, sample_type: "دم", normal_range: "70-99 mg/dL", group: 1, is_active: true }];
+  db["lab-requests"] = [{ id: 1, code: "LREQ-0001", request_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 4500, discount: 0, insurance_pay_rate: 0, net_amount: 4500, is_active: true }];
+  db["lab-request-items"] = [
+    { id: 1, request: 1, test: 1, barcode: "BC-0001", price: 3000 },
+    { id: 2, request: 1, test: 2, barcode: "BC-0002", price: 1500 }];
+  db["lab-results"] = [
+    { id: 1, request: 1, test: 1, result: "نتيجة نموذجية — ضمن الطبيعي", normal_range: "حسب العمر والجنس", executed_doctor: 1, result_date: "2026-12-16" },
+    { id: 2, request: 1, test: 2, result: "95 mg/dL (نموذجي)", normal_range: "70-99 mg/dL", executed_doctor: 1, result_date: "2026-12-16" }];
+  db["medicine-groups"] = [{ id: 1, code: "MGR-0001", name_ar: "مسكنات (نموذجي)", name_en: "Painkillers", group_type: "أدوية", is_active: true }];
+  db["medicine-categories"] = [{ id: 1, code: "MCAT-0001", name_ar: "أقراص", name_en: "Tablets", is_active: true }];
+  db.medicines = [{ id: 1, code: "MED-0001", barcode: "BC-0001", group: 1, category: 1, name_ar: "انفيناك", name_en: "Infinac", dosage_form: "أقراص", concentration: "50mg", smallest_unit: "شريط", unit_name: "باكت", unit_contains: 2, purchase_price: 500, sale_price: 750, quantity: 20, supplier: null, is_active: true }];
+  db["pharmacy-invoices"] = [
+    { id: 1, code: "PHINV-0001", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 750, discount: 0, insurance_pay_rate: 0, net_amount: 750, is_active: true },
+    { id: 2, code: "PHINV-0002", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 1500, discount: 0, insurance_pay_rate: 0, net_amount: 1500, is_active: true }];
+  db["pharmacy-invoice-items"] = [
+    { id: 1, invoice: 1, medicine: 1, barcode: "BC-0001", quantity: 1, sale_price: 750 },
+    { id: 2, invoice: 2, medicine: 1, barcode: "BC-0001", quantity: 2, sale_price: 750 }];
+  const cashId = byCode("1210101001");
+  const je = (id, desc, type, srcId, revenueCode, amount) => ({
+    entry: { id, code: `JE-${String(id).padStart(4, "0")}`, entry_date: "2026-12-16",
+      description: `${desc} [مصدر ${SOURCE_TYPES[type]}#${srcId}]`, source_type: type,
+      source_id: srcId, currency: 1, is_posted: true,
+      reference: `JE-${String(id).padStart(4, "0")}`, is_active: true },
+    lines: [
+      { id: id * 2 - 1, entry: id, account: cashId, debit: amount, credit: 0, note: "صندوق — حركة نموذجية" },
+      { id: id * 2, entry: id, account: byCode(revenueCode), debit: 0, credit: amount, note: desc }] });
+  const sampleEntries = [
+    je(1, "إيراد حجز نموذجي BKG-0001", "حجز واستقبال", 1, "4110101001", 5000),
+    je(2, "إيراد حجز نموذجي BKG-0002", "حجز واستقبال", 2, "4110101001", 4500),
+    je(3, "إيراد مختبر وتحاليل نموذجي LREQ-0001", "طلب مختبر", 1, "4110101002", 4500),
+    je(4, "إيراد صيدلية نموذجي PHINV-0001", "فاتورة صيدلية", 1, "4110101003", 750),
+    je(5, "إيراد صيدلية نموذجي PHINV-0002", "فاتورة صيدلية", 2, "4110101003", 1500)];
+  db["journal-entries"] = sampleEntries.map((x) => x.entry);
+  db["journal-lines"] = sampleEntries.flatMap((x) => x.lines);
   return db;
+
 }
 function loadDb() {
   if (localDbCache) return localDbCache;
@@ -588,10 +638,19 @@ const REQUIRED = {
   medicines:["name_ar"],"pharmacy-invoices":["invoice_date"],
   "pharmacy-invoice-items":["invoice","medicine"],
 };
+// Own state + debounce: typing re-renders only this input, never the table.
+const SearchInput = memo(function SearchInput({ initial, onSearch }) {
+  const [value, setValue] = useState(initial || "");
+  useEffect(() => {
+    const t = setTimeout(() => onSearch(value), 200);
+    return () => clearTimeout(t);
+  }, [value, onSearch]);
+  return <input className="search" placeholder="ابحث بالرمز أو الاسم…"
+                value={value} onChange={(e) => setValue(e.target.value)} />;
+});
 function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill }) {
   const [allRows, setAllRows] = useState(() => pageCache.get(entity.endpoint) || []);
   const [loading, setLoading] = useState(() => !pageCache.has(entity.endpoint));
-  const [search, setSearch] = useState(initialSearch || "");
   const [debounced, setDebounced] = useState(initialSearch || "");
   const [visible, setVisible] = useState(100);
   const [editing, setEditing] = useState(null); // null | {} | row
@@ -608,10 +667,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       .catch((e) => live && (setLoading(false), setError(`تعذر الاتصال بالخادم: ${e.message}`)));
     return () => { live = false; };
   }, [entity]);
-  useEffect(() => {
-    const t = setTimeout(() => { setDebounced(search); setVisible(100); }, 200);
-    return () => clearTimeout(t);
-  }, [search]);
+  const onSearch = useCallback((v) => { setDebounced(v); setVisible(100); }, []);
   const indexed = useMemo(
     () => allRows.map((row) => ({ row, q: norm(JSON.stringify(row)) })), [allRows]);
   const rows = useMemo(() => {
@@ -796,8 +852,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       {entity.endpoint === "account-balances" && (
         <div className="page-help">من هنا تدخل أرصدة الحسابات: اضغط «إضافة رصيد»، ثم اختر حسابًا من المستوى السادس فقط والسنة المالية 2026 والعملة (YER / SAR / USD)، واكتب المبلغ في «مدين» أو «دائن» فقط، ثم احفظ. الأرصدة النموذجية الموجودة قابلة للتعديل والحذف.</div>)}
       {error && <div className="alert">{error}</div>}
-      <input className="search" placeholder="ابحث بالرمز أو الاسم…"
-             value={search} onChange={(e) => setSearch(e.target.value)} />
+      <SearchInput initial={initialSearch} onSearch={onSearch} />
       <div className="card table-wrap">
         <table>
           <thead>
@@ -842,7 +897,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         </button>)}
       {editing && createPortal(
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
-          <form className="modal card" onSubmit={save} onFocusCapture={(e)=>{const el=e.target;setTimeout(()=>el.scrollIntoView({block:"center",behavior:"smooth"}),280);}}>
+          <form className="modal card" onSubmit={save} onFocusCapture={(e)=>{const el=e.target;setTimeout(()=>el.scrollIntoView?.({block:"center",behavior:"smooth"}),280);}}>
             <div className="modal-head">
               <h2>{iconOf(entity.endpoint)} {editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
               <button type="button" className="back-btn" onClick={() => setEditing(null)} aria-label="رجوع لقائمة السجلات">
@@ -877,6 +932,10 @@ function ReportIcon({ name }) {
     back: <><path d="M4.5 12h15" /><path d="m13.5 6 6 6-6 6" /></>,
     print: <><path d="M7 8V3.5h10V8" /><path d="M7 17H4.5V8h15v9H17" /><rect x="7" y="14" width="10" height="6.5" rx="1" /></>,
     download: <><path d="M12 3.5v11M7 10l5 5 5-5" /><path d="M4.5 20.5h15" /></>,
+    balance: <><path d="M4 21h16M6 21v-9M10 21v-9M14 21v-9M18 21v-9" /><path d="m3 12 9-7 9 7H3Z" /></>,
+    booking: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4M16 3v4M8 15h3M8 18h5" /></>,
+    lab: <><path d="M10 3h4M11 3v6l-5.5 9A2.4 2.4 0 0 0 7.6 21h8.8a2.4 2.4 0 0 0 2.1-3L13 9V3" /><path d="M8.5 15h7" /></>,
+    pharmacy: <><path d="M12 4v16M4 12h16" /><rect x="4" y="4" width="16" height="16" rx="4" /></>,
   };
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -907,7 +966,10 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
 
   useEffect(() => {
     const eps = ["chart-accounts", "account-balances", "journal-entries",
-      "journal-lines", "currencies", "fiscal-years", ...SOURCE_ENDPOINTS];
+      "journal-lines", "currencies", "fiscal-years", ...SOURCE_ENDPOINTS,
+      "patients", "doctors", "clinics", "payment-methods",
+      "lab-tests", "lab-request-items", "lab-results",
+      "medicines", "pharmacy-invoice-items"];
     Promise.all(eps.map((ep) => request(`/${ep}/?page_size=500`)
       .then((d) => [ep, listOf(d)]).catch(() => [ep, []])))
       .then((pairs) => {
@@ -1007,11 +1069,15 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     d: t.d + Number(l.debit || 0), c: t.c + Number(l.credit || 0) }), { d: 0, c: 0 });
 
   const tabs = [
+    ["balance-sheet", "balance", "الميزانية العمومية", "الأصول مقابل الخصوم ونتيجة النشاط"],
     ["trial", "trial", "ميزان المراجعة", "المدين والدائن في توازن"],
     ["statement", "statement", "كشف حساب", "الحركات والرصيد الجاري"],
     ["gl", "gl", "الأستاذ العام", "أرصدة مجمّعة لكل مستوى"],
     ["journal", "journal", "تقرير القيود", "حالة كل قيد وأثره"],
-    ["trace", "trace", "تتبع المصدر", "من المستند إلى القيد"]];
+    ["trace", "trace", "تتبع المصدر", "من المستند إلى القيد"],
+    ["booking-movements", "booking", "كشف حركات الحجوزات", "الاستقبال والحجز والإيراد"],
+    ["lab-movements", "lab", "كشف حركات المختبر والتحاليل", "الطلبات والبنود والنتائج"],
+    ["pharmacy-movements", "pharmacy", "كشف حركات الصيدلية", "الفواتير والأدوية والمبيعات"]];
   const postedCount = entries.filter((e) => e.is_posted).length;
   const balanceDiff = totals.closeD - totals.closeC;
   const num = (v) => <td className="num">{v ? fmtMoney(v) : "—"}</td>;
@@ -1217,6 +1283,227 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     </>);
   }
 
+
+  // ---- Balance sheet + department movement statements ----
+  const nameOf = (ep, id) => {
+    const r = (data[ep] || []).find((x) => x.id === Number(id));
+    return r ? (r.name_ar || r.name || r.code || `#${r.id}`) : "—";
+  };
+  const inPeriod = (d) => (!from || (d || "") >= from) && (!to || (d || "") <= to);
+  const linkedEntries = (ep, id) => entries.filter((e) => {
+    const src = sourceEndpointOf(e);
+    return src && src.endpoint === ep && src.id === Number(id); });
+  const journalCell = (ep, id) => {
+    const linked = linkedEntries(ep, id);
+    if (!linked.length) return <span className="badge warn"><i/>بلا قيد</span>;
+    return <>{linked.map((e) => <button key={e.id} className="link-btn"
+      onClick={() => openEntry(e.id)}>{e.code || `#${e.id}`}{e.is_posted ? "" : " (غير مرحّل)"}</button>)}</>;
+  };
+  const docBtn = (ep, r) => <button className="link-btn"
+    onClick={() => goEntity(ep, r.code || String(r.id))}>{r.code || `#${r.id}`}</button>;
+
+  if (tab === "balance-sheet") {
+    const rootOf = (r) => String(r.account.code || "").charAt(0);
+    const section = (root, sign) => leafRows
+      .filter((r) => rootOf(r) === root && (!hideZero || hasAmount(r)))
+      .map((r) => ({ ...r, amount: sign * r.net }));
+    const assets = section("1", 1), liabilities = section("2", -1);
+    const expenses = section("3", 1), revenues = section("4", -1);
+    const sum = (rows) => rows.reduce((t, r) => t + r.amount, 0);
+    const totalAssetsLeaf = sum(assets), totalLiabilities = sum(liabilities);
+    const totalExpenses = sum(expenses), totalRevenues = sum(revenues);
+    const result = totalRevenues - totalExpenses;
+    // Opening balances sitting on non-leaf accounts (should move to level 6)
+    const nonLeaf = (data["account-balances"] || []).filter((b) => {
+      const a = byId.get(b.account);
+      return a && Number(a.level) !== 6 &&
+        (!currency || Number(b.currency) === Number(currency)) &&
+        (!fiscalYear || Number(b.fiscal_year) === Number(fiscalYear));
+    });
+    const nonLeafNet = nonLeaf.reduce((t, b) =>
+      t + Number(b.debit || 0) - Number(b.credit || 0), 0);
+    const totalAssets = totalAssetsLeaf + nonLeafNet;
+    const totalSide = totalLiabilities + result;
+    const diff = totalAssets - totalSide;
+    const sideTable = (title, rows, total, extra) => (
+      <div className="card table-wrap"><table>
+        <thead><tr><th>{title}</th><th>المبلغ {curCode && `(${curCode})`}</th></tr></thead>
+        <tbody>
+          {rows.map((r) => <tr key={r.account.id}>
+            <td><button className="link-btn" onClick={() => openStatement(r.account.id)}>
+              {r.account.code} - {r.account.name}</button></td>
+            <td className="num">{fmtMoney(r.amount)}</td></tr>)}
+          {!rows.length && <tr><td colSpan={2} className="empty">لا أرصدة بهذه الفلاتر</td></tr>}
+          {extra}
+          <tr className="totals-row"><td>الإجمالي</td>
+            <td className="num">{fmtMoney(total)}</td></tr>
+        </tbody></table></div>);
+    body = (<>
+      <div className="page-help">الميزانية العمومية (قائمة المركز المالي) {curCode && `(${curCode})`} —
+        الأصول مقابل الخصوم وحقوق الملكية + نتيجة النشاط (الإيرادات − المصروفات)،
+        من الأرصدة الافتتاحية وحركات القيود {postedOnly ? "المرحّلة" : "كلها"} على حسابات المستوى السادس.
+        {Math.abs(diff) < 0.005
+          ? " ✅ الميزانية متوازنة: الأصول = الخصوم + نتيجة النشاط."
+          : ` ⚠️ فرق ${fmtMoney(Math.abs(diff))}${nonLeaf.length
+              ? ` — منه رصيد ${fmtMoney(Math.abs(nonLeafNet))} على حساب غير أخير (ليس مستوى سادس) يحتاج نقله لحساب مستوى سادس أو حذفه بقرارك.`
+              : " — راجع الأرصدة الافتتاحية أو قيودًا غير متوازنة."}`}</div>
+      <div className="balance-sheet-grid">
+        {sideTable("الأصول", assets, totalAssets, nonLeaf.length ? (
+          <tr className="gl-parent"><td>أرصدة على حسابات غير أخيرة — تحتاج نقلًا للمستوى السادس</td>
+            <td className="num">{fmtMoney(nonLeafNet)}</td></tr>) : null)}
+        {sideTable("الخصوم وحقوق الملكية", liabilities, totalSide, (
+          <tr className="gl-parent"><td>نتيجة النشاط (إيرادات {fmtMoney(totalRevenues)} − مصروفات {fmtMoney(totalExpenses)})</td>
+            <td className="num">{fmtMoney(result)}</td></tr>))}
+      </div>
+      <div className="card balance-summary">
+        <h2>نتيجة النشاط بالتفصيل</h2>
+        <div className="table-wrap"><table>
+          <thead><tr><th>الحساب</th><th>النوع</th><th>المبلغ {curCode && `(${curCode})`}</th></tr></thead>
+          <tbody>
+            {revenues.map((r) => <tr key={r.account.id}>
+              <td><button className="link-btn" onClick={() => openStatement(r.account.id)}>
+                {r.account.code} - {r.account.name}</button></td>
+              <td>إيراد</td><td className="num">{fmtMoney(r.amount)}</td></tr>)}
+            {expenses.map((r) => <tr key={r.account.id}>
+              <td><button className="link-btn" onClick={() => openStatement(r.account.id)}>
+                {r.account.code} - {r.account.name}</button></td>
+              <td>مصروف</td><td className="num">{fmtMoney(r.amount)}</td></tr>)}
+            {!revenues.length && !expenses.length &&
+              <tr><td colSpan={3} className="empty">لا إيرادات أو مصروفات مرحّلة بعد</td></tr>}
+            <tr className="totals-row"><td>نتيجة النشاط</td><td>{result >= 0 ? "ربح" : "خسارة"}</td>
+              <td className="num">{fmtMoney(result)}</td></tr>
+          </tbody></table></div>
+      </div>
+    </>);
+  } else if (tab === "booking-movements") {
+    const rows = (data.bookings || []).filter((r) => inPeriod(r.booking_date))
+      .sort((a, b) => String(a.booking_date).localeCompare(String(b.booking_date)) || a.id - b.id);
+    const tot = rows.reduce((t, r) => ({ amount: t.amount + Number(r.amount || 0),
+      discount: t.discount + Number(r.discount || 0),
+      net: t.net + Number(r.net_amount || 0) }), { amount: 0, discount: 0, net: 0 });
+    body = (<>
+      <div className="page-help">كشف حركات الحجوزات والاستقبال: {rows.length} حركة —
+        الإجمالي {fmtMoney(tot.amount)}، الخصم {fmtMoney(tot.discount)}،
+        الصافي {fmtMoney(tot.net)}. اضغط رقم الحجز لفتحه، أو رقم القيد لتتبع أثره في الأستاذ.
+        مبالغ الحركات كما أُدخلت، وفلتر العملة يخص التقارير المحاسبية.</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>الحجز</th><th>التاريخ والوقت</th><th>المريض</th><th>العيادة</th>
+          <th>الطبيب</th><th>الحالة</th><th>الدفع</th><th>المبلغ</th><th>الخصم</th>
+          <th>الصافي</th><th>القيد</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.id}>
+          <td>{docBtn("bookings", r)}</td>
+          <td>{r.booking_date}{r.booking_time ? ` ${String(r.booking_time).slice(0, 5)}` : ""}</td>
+          <td>{nameOf("patients", r.patient)}</td><td>{nameOf("clinics", r.clinic)}</td>
+          <td>{nameOf("doctors", r.doctor)}</td><td>{r.status || "—"}</td>
+          <td>{r.payment_type || "—"}{r.payment_method ? ` — ${nameOf("payment-methods", r.payment_method)}` : ""}</td>
+          {num(Number(r.amount || 0))}{num(Number(r.discount || 0))}
+          <td className="num"><b>{fmtMoney(r.net_amount)}</b></td>
+          <td>{journalCell("bookings", r.id)}</td></tr>)}
+          {!rows.length && <tr><td colSpan={11} className="empty">لا حركات حجوزات بهذه الفترة</td></tr>}
+          <tr className="totals-row"><td>الإجمالي ({rows.length})</td><td colSpan={6}></td>
+            {num(tot.amount)}{num(tot.discount)}<td className="num">{fmtMoney(tot.net)}</td><td></td></tr>
+        </tbody></table></div>
+    </>);
+  } else if (tab === "lab-movements") {
+    const items = data["lab-request-items"] || [], results = data["lab-results"] || [];
+    const rows = (data["lab-requests"] || []).filter((r) => inPeriod(r.request_date))
+      .sort((a, b) => String(a.request_date).localeCompare(String(b.request_date)) || a.id - b.id);
+    const tot = rows.reduce((t, r) => ({ total: t.total + Number(r.total_amount || 0),
+      discount: t.discount + Number(r.discount || 0),
+      net: t.net + Number(r.net_amount || 0) }), { total: 0, discount: 0, net: 0 });
+    const byTest = new Map();
+    for (const it of items) {
+      if (!rows.some((r) => r.id === it.request)) continue;
+      const g = byTest.get(it.test) || { test: it.test, count: 0, amount: 0 };
+      g.count += 1; g.amount += Number(it.price || 0); byTest.set(it.test, g);
+    }
+    body = (<>
+      <div className="page-help">كشف حركات المختبر والتحاليل: {rows.length} طلب —
+        الإجمالي {fmtMoney(tot.total)}، الخصم {fmtMoney(tot.discount)}،
+        الصافي {fmtMoney(tot.net)}. اضغط رقم الطلب لفتحه، أو رقم القيد لتتبع أثره في الأستاذ.</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>طلب التحليل</th><th>التاريخ</th><th>المريض</th><th>الطبيب الطالب</th>
+          <th>التحاليل</th><th>النتائج</th><th>الدفع</th><th>الإجمالي</th><th>الخصم</th>
+          <th>الصافي</th><th>القيد</th></tr></thead>
+        <tbody>{rows.map((r) => {
+          const its = items.filter((i) => i.request === r.id);
+          const res = results.filter((x) => x.request === r.id);
+          return <tr key={r.id}>
+            <td>{docBtn("lab-requests", r)}</td><td>{r.request_date}</td>
+            <td>{nameOf("patients", r.patient)}</td><td>{nameOf("doctors", r.doctor)}</td>
+            <td>{its.length ? its.map((i) => `${nameOf("lab-tests", i.test)} (${fmtMoney(i.price)})`).join("، ") : "—"}</td>
+            <td>{res.length ? res.map((x) =>
+              `${nameOf("lab-tests", x.test)}: ${x.result || "—"}`).join("، ") : "لا نتيجة بعد"}</td>
+            <td>{r.payment_type || "—"}</td>
+            {num(Number(r.total_amount || 0))}{num(Number(r.discount || 0))}
+            <td className="num"><b>{fmtMoney(r.net_amount)}</b></td>
+            <td>{journalCell("lab-requests", r.id)}</td></tr>; })}
+          {!rows.length && <tr><td colSpan={11} className="empty">لا حركات مختبر بهذه الفترة</td></tr>}
+          <tr className="totals-row"><td>الإجمالي ({rows.length})</td><td colSpan={6}></td>
+            {num(tot.total)}{num(tot.discount)}<td className="num">{fmtMoney(tot.net)}</td><td></td></tr>
+        </tbody></table></div>
+      <div className="card balance-summary">
+        <h2>ملخص حركة كل تحليل</h2>
+        <div className="table-wrap"><table>
+          <thead><tr><th>التحليل</th><th>عدد المرات</th><th>إجمالي المبلغ</th></tr></thead>
+          <tbody>{[...byTest.values()].map((g) => <tr key={g.test}>
+            <td>{nameOf("lab-tests", g.test)}</td><td>{g.count}</td>
+            <td className="num">{fmtMoney(g.amount)}</td></tr>)}
+            {!byTest.size && <tr><td colSpan={3} className="empty">لا بنود تحاليل بعد</td></tr>}
+          </tbody></table></div>
+      </div>
+    </>);
+  } else if (tab === "pharmacy-movements") {
+    const items = data["pharmacy-invoice-items"] || [];
+    const rows = (data["pharmacy-invoices"] || []).filter((r) => inPeriod(r.invoice_date))
+      .sort((a, b) => String(a.invoice_date).localeCompare(String(b.invoice_date)) || a.id - b.id);
+    const tot = rows.reduce((t, r) => ({ total: t.total + Number(r.total_amount || 0),
+      discount: t.discount + Number(r.discount || 0),
+      net: t.net + Number(r.net_amount || 0) }), { total: 0, discount: 0, net: 0 });
+    const byMed = new Map();
+    for (const it of items) {
+      if (!rows.some((r) => r.id === it.invoice)) continue;
+      const g = byMed.get(it.medicine) || { medicine: it.medicine, qty: 0, amount: 0 };
+      g.qty += Number(it.quantity || 0);
+      g.amount += Number(it.quantity || 0) * Number(it.sale_price || 0);
+      byMed.set(it.medicine, g);
+    }
+    body = (<>
+      <div className="page-help">كشف حركات الصيدلية: {rows.length} فاتورة —
+        الإجمالي {fmtMoney(tot.total)}، الخصم {fmtMoney(tot.discount)}،
+        الصافي {fmtMoney(tot.net)}. اضغط رقم الفاتورة لفتحها، أو رقم القيد لتتبع أثره في الأستاذ.</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>الفاتورة</th><th>التاريخ</th><th>المريض</th><th>الطبيب</th>
+          <th>الأدوية</th><th>الدفع</th><th>الإجمالي</th><th>الخصم</th>
+          <th>الصافي</th><th>القيد</th></tr></thead>
+        <tbody>{rows.map((r) => {
+          const its = items.filter((i) => i.invoice === r.id);
+          return <tr key={r.id}>
+            <td>{docBtn("pharmacy-invoices", r)}</td><td>{r.invoice_date}</td>
+            <td>{nameOf("patients", r.patient)}</td><td>{nameOf("doctors", r.doctor)}</td>
+            <td>{its.length ? its.map((i) =>
+              `${nameOf("medicines", i.medicine)} × ${i.quantity} (${fmtMoney(i.sale_price)})`).join("، ") : "—"}</td>
+            <td>{r.payment_type || "—"}</td>
+            {num(Number(r.total_amount || 0))}{num(Number(r.discount || 0))}
+            <td className="num"><b>{fmtMoney(r.net_amount)}</b></td>
+            <td>{journalCell("pharmacy-invoices", r.id)}</td></tr>; })}
+          {!rows.length && <tr><td colSpan={10} className="empty">لا حركات صيدلية بهذه الفترة</td></tr>}
+          <tr className="totals-row"><td>الإجمالي ({rows.length})</td><td colSpan={5}></td>
+            {num(tot.total)}{num(tot.discount)}<td className="num">{fmtMoney(tot.net)}</td><td></td></tr>
+        </tbody></table></div>
+      <div className="card balance-summary">
+        <h2>ملخص حركة كل دواء</h2>
+        <div className="table-wrap"><table>
+          <thead><tr><th>الدواء</th><th>الكمية المباعة</th><th>إجمالي المبيعات</th></tr></thead>
+          <tbody>{[...byMed.values()].map((g) => <tr key={g.medicine}>
+            <td>{nameOf("medicines", g.medicine)}</td><td>{g.qty}</td>
+            <td className="num">{fmtMoney(g.amount)}</td></tr>)}
+            {!byMed.size && <tr><td colSpan={3} className="empty">لا بنود أدوية بعد</td></tr>}
+          </tbody></table></div>
+      </div>
+    </>);
+  }
+
   const exportPdf = () => {
     const label = tabs.find((t) => t[0] === tab)?.[2] || "تقرير محاسبي";
     const oldTitle = document.title;
@@ -1247,7 +1534,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           <span className="page-ic report-hero-ic" aria-hidden="true"><ReportIcon name="chart" /></span>
           <div><span className="report-logo">&gt;_ issa</span>
             <h1>التقارير المحاسبية والتتبع</h1>
-            <p>كشف حساب • ميزان مراجعة • أستاذ عام • قيود • مصدر ↔ قيد</p>
+            <p>ميزانية عمومية • كشوفات حساب وحركات • ميزان مراجعة • أستاذ عام • تتبع</p>
             <div className="report-meta"><span>{tabs.find((t) => t[0] === tab)?.[2]}</span>
               <span>{curCode || "كل العملات"}</span>
               <span>{postedOnly ? "المرحّلة فقط" : "كل القيود"}</span></div></div>
@@ -1311,7 +1598,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
   );
 }
 
-function Dashboard({ go }) {
+const Dashboard = memo(function Dashboard({ go }) {
   const [data, setData] = useState(dashCache);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -1351,7 +1638,7 @@ function Dashboard({ go }) {
           <button className="card module report-module" onClick={() => go("reports")}>
             <span className="module-ic report-module-ic"><ReportIcon name="chart" /></span>
             <b>التقارير المحاسبية</b>
-            <small>كشف حساب • ميزان مراجعة • أستاذ عام • تتبع القيود</small>
+            <small>ميزانية عمومية • كشوفات الحجوزات والمختبر والصيدلية • تتبع القيود</small>
           </button>
         </div>
       </section>
@@ -1374,7 +1661,7 @@ function Dashboard({ go }) {
       </div>
     </section>
   );
-}
+});
 
 export default function App() {
   const initialPage = () => {
@@ -1390,12 +1677,15 @@ export default function App() {
   const showPage=(x)=>{setPage(x);setMenu(false);
     const owner=GROUPS.find(([,items])=>items.some(([endpoint])=>endpoint===x));
     if(owner) setOpenGroups(prev=>new Set(prev).add(owner[0]));};
-  const goPage=(x)=>{
-    if (x === page) { setMenu(false); return; }
+  const pageRef = useRef(page); pageRef.current = page;
+  const goPage = useCallback((x)=>{
+    if (x === pageRef.current) { setMenu(false); return; }
     historyDepth.current += 1;
     window.history.pushState({ mcPage: x, mcDepth: historyDepth.current }, "", `#${x}`);
-    showPage(x);
-  };
+    setPage(x); setMenu(false);
+    const owner=GROUPS.find(([,items])=>items.some(([endpoint])=>endpoint===x));
+    if(owner) setOpenGroups(prev=>new Set(prev).add(owner[0]));
+  }, []);
   const goBack=()=>{
     if (menu) { setMenu(false); return; }
     if (historyDepth.current > 0) { window.history.back(); return; }

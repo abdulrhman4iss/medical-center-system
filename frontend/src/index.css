@@ -843,3 +843,25 @@ td.num,th.num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowra
   .reports-page .table-wrap .gl-parent{background:var(--accent-soft)}
   .reports-page .balance-summary .table-wrap{margin-top:8px}
 }
+
+/* ===== Speed & smoothness pass =====
+   Paint-cheap motion only: transform/opacity. No backdrop blur (very
+   expensive on phone GPUs), no filter/box-shadow transitions on buttons. */
+.report-hero .page-actions button,.report-action{backdrop-filter:none}
+button{transition:transform .18s var(--ease),background-color .2s var(--ease),color .2s var(--ease),opacity .18s var(--ease)}
+button.primary:hover{filter:none}
+.pdf-btn:hover{filter:none}
+.stat,.module,.report-kpi,.report-tab{transition:transform .2s var(--ease),background-color .2s var(--ease)}
+/* Off-screen dashboard/report cards skip rendering until scrolled near */
+.module-group,.report-kpi{content-visibility:auto;contain-intrinsic-size:auto 180px}
+@media print{.module-group,.report-kpi{content-visibility:visible}}
+/* Drawer/modal get their own compositor layer only while relevant */
+aside{will-change:transform}
+.overlay{will-change:opacity}
+/* Pause decorative loops when tab hidden (class set in main.jsx) */
+.tab-hidden *, .tab-hidden *::before, .tab-hidden *::after{animation-play-state:paused!important}
+
+/* Balance sheet: assets vs liabilities+result, stacks on mobile */
+.balance-sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
+@media(max-width:900px){.balance-sheet-grid{grid-template-columns:1fr}}
+@media print{.balance-sheet-grid{grid-template-columns:1fr 1fr}}
