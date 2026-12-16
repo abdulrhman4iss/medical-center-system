@@ -1205,13 +1205,20 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       <div className="print-brand" aria-hidden="true">
         <span className="print-logo">&gt;_ issa</span>
         <span className="print-brand-text"><b>نظام المركز الطبي</b>
-          <small>{tabs.find((t) => t[0] === tab)?.[2]} • {new Date().toLocaleDateString("ar-EG")}</small></span>
+          <small>{tabs.find((t) => t[0] === tab)?.[2]} • العملة: {curCode || "الكل"} •
+            {postedOnly ? " القيود المرحّلة فقط" : " كل القيود"} •
+            {new Date().toLocaleDateString("ar-EG")}</small></span>
+        <span className="print-seal">تقرير<br/>رسمي</span>
       </div>
-      <div className="page-head">
+      <div className="page-head report-hero">
         <div className="page-title">
           <span className="page-ic" aria-hidden="true">📊</span>
-          <div><h1>التقارير المحاسبية والتتبع</h1>
-            <p>كشف حساب • ميزان مراجعة • أستاذ عام • قيود • مصدر ↔ قيد</p></div>
+          <div><span className="report-logo">&gt;_ issa</span>
+            <h1>التقارير المحاسبية والتتبع</h1>
+            <p>كشف حساب • ميزان مراجعة • أستاذ عام • قيود • مصدر ↔ قيد</p>
+            <div className="report-meta"><span>{tabs.find((t) => t[0] === tab)?.[2]}</span>
+              <span>{curCode || "كل العملات"}</span>
+              <span>{postedOnly ? "المرحّلة فقط" : "كل القيود"}</span></div></div>
         </div>
         <div className="page-actions">
           <button type="button" className="back-btn" onClick={onBack}>
