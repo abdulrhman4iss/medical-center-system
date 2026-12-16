@@ -243,7 +243,7 @@ function localPrepare(db, endpoint, row) {
     if (type === "number" && row[name] !== "" && row[name] != null) {
       if (!Number.isFinite(Number(row[name]))) throw new Error(`${label}: أدخل رقمًا صحيحًا`);
       if (Number(row[name]) < 0) throw new Error(`${label}: لا يقبل قيمة سالبة`);
-      if (/(rate|percent)/.test(name) && Number(row[name]) > 100)
+      if (name !== "exchange_rate" && /(rate|percent)/.test(name) && Number(row[name]) > 100)
         throw new Error(`${label}: النسبة بين 0 و100`);
     }
   }
@@ -648,10 +648,13 @@ async function supabaseRequest(path, options = {}) {
 }
 
 async function request(path, options = {}) {
-  if (localMode) return localRequest(path, options);
+  const isWrite = (options.method || "GET") !== "GET";
+  if (localMode) { const r = await localRequest(path, options);
+    if (isWrite) dashCache = null; return r; }
   if (supabaseConfigured) {
     try {
-      return await supabaseRequest(path, options);
+      const r = await supabaseRequest(path, options);
+      if (isWrite) dashCache = null; return r;
     } catch (e) {
       if (e instanceof SupabaseUnavailable) {
         // Never replay a write against local seed data: the server may
@@ -681,6 +684,7 @@ async function request(path, options = {}) {
     return localRequest(path, options);
   }
   const data = await res.json().catch(() => ({}));
+  if (res.ok && isWrite) dashCache = null;
   if (!res.ok) {
     const message = Object.entries(data)
       .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join("، ") : v}`)
@@ -800,7 +804,7 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing })
                      : name === "booking_time" ? "time"
                      : name === "password" ? "password" : "text"}
                min={type === "number" ? "0" : undefined}
-               max={type === "number" && /(rate|percent)/.test(name) ? "100" : undefined}
+               max={type === "number" && name !== "exchange_rate" && /(rate|percent)/.test(name) ? "100" : undefined}
                step={type === "number" ? "0.01" : undefined}
                value={value ?? ""}
                onChange={(e) => onChange(name, e.target.value)} />
@@ -1044,6 +1048,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const [linesLoading, setLinesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [linesLoadFailed, setLinesLoadFailed] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const savingRef = useRef(false);
   const lineCfg = INVOICE_LINES[entity.endpoint];
   const isJournal = entity.endpoint === "journal-entries";
@@ -1178,7 +1183,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       const v = Number(form[name]);
       if (!Number.isFinite(v)) { setError(`${label}: أدخل رقمًا صحيحًا`); return; }
       if (v < 0) { setError(`${label}: لا يقبل قيمة سالبة`); return; }
-      if (/(rate|percent)/.test(name) && v > 100) {
+      if (name !== "exchange_rate" && /(rate|percent)/.test(name) && v > 100) {
         setError(`${label}: النسبة بين 0 و100`); return; }
     }
     if (entity.endpoint === "fiscal-years" && form.start_date && form.end_date &&
@@ -1535,7 +1540,14 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   };
 
   const remove = async (row) => {
-    if (!confirm(`حذف «${labelOf(row)}» نهائيًا؟`)) return;
+    // In-page two-step confirm: native confirm() is suppressed in some
+    // in-app browsers, which made the delete button look dead.
+    if (confirmDeleteId !== row.id) {
+      setConfirmDeleteId(row.id);
+      setTimeout(() => setConfirmDeleteId((id) => id === row.id ? null : id), 5000);
+      return;
+    }
+    setConfirmDeleteId(null);
     const prevRows = allRows;
     setAllRows((rs) => { const n=rs.filter((r) => r.id !== row.id);
       pageCache.set(entity.endpoint,n); return n; });
@@ -1621,7 +1633,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
                             title="فتح المستند المصدر">↩ المصدر</button>)}
                   <button onClick={() => openForm(row)}>✏️ تعديل</button>
                   <button className="danger" onClick={() => remove(row)}>
-                    🗑️ حذف
+                    {confirmDeleteId === row.id ? "⚠️ تأكيد الحذف؟" : "🗑️ حذف"}
                   </button>
                 </td>
               </tr>
