@@ -919,6 +919,17 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Label every report cell with its column name so mobile can show
+  // comfortable stacked cards instead of a horizontally swiped table.
+  useEffect(() => {
+    document.querySelectorAll(".reports-page table").forEach((table) => {
+      const heads = [...table.querySelectorAll("thead th")].map((th) => th.textContent.trim());
+      table.querySelectorAll("tbody tr").forEach((tr) => {
+        [...tr.children].forEach((td, i) => td.setAttribute("data-label", heads[i] || ""));
+      });
+    });
+  });
+
   const calc = useMemo(() => {
     if (!data) return null;
     const accounts = sortChart(data["chart-accounts"]);
