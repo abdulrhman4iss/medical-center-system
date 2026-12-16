@@ -1,11 +1,32 @@
 """Shared model helpers — one naming convention across the whole system."""
+from decimal import Decimal
+
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
 MONEY = dict(max_digits=18, decimal_places=2, default=0,
-             validators=[MinValueValidator(0)])
+             validators=[MinValueValidator(Decimal(0))])
 PERCENT = dict(max_digits=5, decimal_places=2, default=0,
-               validators=[MinValueValidator(0), MaxValueValidator(100)])
+               validators=[MinValueValidator(Decimal(0)), MaxValueValidator(Decimal(100))])
+
+
+
+def validate_invoice(total, discount, paid=None, payment_type=None,
+                     insurance_rate=0, insurance_company_id=None, tax=0):
+    """Reject (never silently clamp) impossible invoice arithmetic."""
+    if discount > total + tax:
+        raise ValidationError("الخصم أكبر من إجمالي الفاتورة")
+    net = total - discount + tax
+    if paid is not None and paid > net:
+        raise ValidationError("المدفوع أكبر من صافي الفاتورة")
+    if payment_type == "تأمين":
+        if not insurance_rate or insurance_rate <= 0:
+            raise ValidationError("دفع التأمين يحتاج نسبة تحمل التأمين أكبر من صفر")
+        if insurance_company_id is not None and not insurance_company_id:
+            raise ValidationError("اختر شركة التأمين لأن نوع الدفع تأمين")
+    elif insurance_rate and insurance_rate > 0 and payment_type:
+        raise ValidationError("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين")
 
 
 class TimeStamped(models.Model):

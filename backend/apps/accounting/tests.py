@@ -124,3 +124,33 @@ class AssignedScopeTests(APITestCase):
         res = self.client.get("/api/dashboard/")
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.data["chart_accounts"], 99)
+
+    def test_edge_case_validation_loop(self):
+        # Impossible invoice arithmetic is rejected, never clamped.
+        patient = self.client.post("/api/patients/", {"name_ar": "مريض حدود"},
+                                   format="json")
+        bad = self.client.post("/api/bookings/", {
+            "booking_date": "2026-01-03", "patient": patient.data["id"],
+            "amount": "100", "discount": "150", "paid_amount": "999",
+            "payment_type": "تأمين"}, format="json")
+        self.assertEqual(bad.status_code, 400, bad.content)
+        # Exchange rate must be positive; fiscal year dates ordered/unique.
+        cur = self.client.post("/api/currencies/", {
+            "name_ar": "عملة حدود", "exchange_rate": "-5"}, format="json")
+        self.assertEqual(cur.status_code, 400, cur.content)
+        fy = self.client.post("/api/fiscal-years/", {
+            "name": "2026", "start_date": "2026-12-31",
+            "end_date": "2026-01-01"}, format="json")
+        self.assertEqual(fy.status_code, 400, fy.content)
+        # A journal cannot be created already-posted without balanced lines.
+        je = self.client.post("/api/journal-entries/", {
+            "entry_date": "2026-01-03", "is_posted": True}, format="json")
+        self.assertEqual(je.status_code, 400, je.content)
+        # Pharmacy payer fields persist through Django (schema parity).
+        inv = self.client.post("/api/pharmacy-invoices/", {
+            "invoice_date": "2026-01-03", "patient": patient.data["id"],
+            "total_amount": "500", "discount": "0", "paid_amount": "500",
+            "status": "مصروفة", "notes": "حدود"}, format="json")
+        self.assertEqual(inv.status_code, 201, inv.content)
+        self.assertEqual(str(inv.data["paid_amount"]), "500.00")
+        self.assertEqual(inv.data["notes"], "حدود")

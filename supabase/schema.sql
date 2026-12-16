@@ -1455,3 +1455,25 @@ on conflict (account, fiscal_year, currency) do nothing;
 
 commit;
 
+-- Edge-case loop checks (idempotent): reject impossible money/quantities
+-- on the live Supabase path too, not only in Django/frontend.
+do $$ begin
+  alter table currencies add constraint currencies_exchange_rate_positive
+    check (exchange_rate > 0);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table account_balances add constraint account_balances_one_side
+    check ((debit > 0) <> (credit > 0));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table journal_lines add constraint journal_lines_one_side
+    check ((debit > 0) <> (credit > 0));
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table lab_request_items add constraint lab_request_items_qty_positive
+    check (quantity > 0);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table fiscal_years add constraint fiscal_years_dates_ordered
+    check (end_date >= start_date);
+exception when duplicate_object then null; end $$;

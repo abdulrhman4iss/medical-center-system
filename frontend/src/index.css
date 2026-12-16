@@ -938,3 +938,14 @@ aside{will-change:transform}
   .invoice-line .line-total{grid-area:total}
   .invoice-line .line-remove{grid-area:remove}
 }
+
+/* Edge-case loop: line editors must not overlap on phones (purchase has
+   sale-price+tax, journal has debit+credit+note). */
+@media(max-width:640px){
+  .invoice-line{grid-template-columns:minmax(0,1fr) minmax(0,1fr) 42px;
+    grid-template-areas:none;grid-auto-flow:row dense}
+  .invoice-line .grow{grid-area:auto;grid-column:1/-1}
+  .invoice-line .qty,.invoice-line .price,.invoice-line .line-total{grid-area:auto;min-width:0}
+  .invoice-line .line-remove{grid-area:auto}
+  .report-kpi strong,.patient-total strong,.invoice-dept strong{overflow-wrap:anywhere}
+}

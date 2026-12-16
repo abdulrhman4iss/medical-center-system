@@ -1,10 +1,14 @@
 """Radiology, laboratory, pharmacy."""
+from decimal import Decimal
+
+from django.core.validators import MinValueValidator
 from django.db import models
 
 from apps.accounting.models import (ChartAccount, Customer, InsuranceCompany,
                                     PaymentMethod, Supplier)
 from apps.clinic.models import Doctor, Patient
-from apps.common import MONEY, PERCENT, Coded, TimeStamped, next_code
+from apps.common import (MONEY, PERCENT, Coded, TimeStamped, next_code,
+                         validate_invoice)
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -65,7 +69,13 @@ class RadiologyRequest(Coded):
         verbose_name = "طلب أشعة"
         verbose_name_plural = "طلبات الأشعة"
 
+    def clean(self):
+        validate_invoice(self.price, self.discount, self.paid_amount,
+                         self.payment_type, self.insurance_pay_rate,
+                         self.insurance_company_id)
+
     def save(self, *args, **kwargs):
+        self.clean()
         self.net_amount = max(self.price - self.discount, 0)
         self.remaining_amount = max(self.net_amount - self.paid_amount, 0)
         super().save(*args, **kwargs)
@@ -184,7 +194,13 @@ class LabRequest(Coded):
         verbose_name = "طلب فحص"
         verbose_name_plural = "طلبات الفحص"
 
+    def clean(self):
+        validate_invoice(self.total_amount, self.discount, self.paid_amount,
+                         self.payment_type, self.insurance_pay_rate,
+                         self.insurance_company_id)
+
     def save(self, *args, **kwargs):
+        self.clean()
         self.net_amount = max(self.total_amount - self.discount, 0)
         super().save(*args, **kwargs)
 
@@ -198,7 +214,7 @@ class LabRequestItem(TimeStamped):
     test = models.ForeignKey(LabTest, related_name="request_items",
                              verbose_name="الفحص", **PROTECT)
     barcode = models.CharField(max_length=60, blank=True, verbose_name="الباركود")
-    quantity = models.DecimalField(max_digits=18, decimal_places=2, default=1, verbose_name="الكمية")
+    quantity = models.DecimalField(max_digits=18, decimal_places=2, default=1, validators=[MinValueValidator(Decimal("0.01"))], verbose_name="الكمية")
     price = models.DecimalField(verbose_name="السعر", **MONEY)
 
     class Meta:
@@ -281,7 +297,7 @@ class Medicine(Coded):
     smallest_unit = models.CharField(max_length=50, default="شريط",
                                      verbose_name="أصغر وحدة")
     unit_name = models.CharField(max_length=50, default="باكت", verbose_name="الوحدة")
-    unit_contains = models.PositiveIntegerField(default=1, verbose_name="تحتوي على")
+    unit_contains = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], verbose_name="تحتوي على")
     purchase_price = models.DecimalField(verbose_name="سعر الشراء", **MONEY)
     sale_price = models.DecimalField(verbose_name="سعر البيع", **MONEY)
     quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
@@ -318,12 +334,31 @@ class PharmacyInvoice(Coded):
     insurance_pay_rate = models.DecimalField(
         verbose_name="نسبة دفع التأمين %", **PERCENT)
     net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
+    customer = models.ForeignKey(Customer, null=True, blank=True,
+                                 related_name="pharmacy_invoices",
+                                 verbose_name="العميل (آجل)", **PROTECT)
+    insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
+                                          related_name="pharmacy_invoices",
+                                          verbose_name="شركة التأمين", **PROTECT)
+    payment_method = models.ForeignKey(PaymentMethod, null=True, blank=True,
+                                       related_name="pharmacy_invoices",
+                                       verbose_name="طريقة الدفع", **PROTECT)
+    paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
+    status = models.CharField(max_length=20, default="مصروفة",
+                              verbose_name="الحالة")
+    notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):
         verbose_name = "فاتورة صيدلية"
         verbose_name_plural = "فواتير الصيدلية"
 
+    def clean(self):
+        validate_invoice(self.total_amount, self.discount, self.paid_amount,
+                         self.payment_type, self.insurance_pay_rate,
+                         self.insurance_company_id)
+
     def save(self, *args, **kwargs):
+        self.clean()
         self.net_amount = max(self.total_amount - self.discount, 0)
         super().save(*args, **kwargs)
 

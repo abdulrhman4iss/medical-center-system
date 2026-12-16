@@ -3,7 +3,8 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from apps.common import MONEY, PERCENT, Coded, TimeStamped, next_code
+from apps.common import (MONEY, PERCENT, Coded, TimeStamped, next_code,
+                         validate_invoice)
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -65,6 +66,10 @@ class Currency(Coded):
     exchange_rate = models.DecimalField(max_digits=18, decimal_places=6, default=1,
                                         verbose_name="سعر الصرف")
 
+    def clean(self):
+        if not self.exchange_rate or self.exchange_rate <= 0:
+            raise ValidationError("سعر الصرف يجب أن يكون أكبر من صفر")
+
     class Meta(Coded.Meta):
         verbose_name = "عملة"
         verbose_name_plural = "العملات"
@@ -78,6 +83,17 @@ class FiscalYear(Coded):
     start_date = models.DateField(verbose_name="من تاريخ")
     end_date = models.DateField(verbose_name="إلى تاريخ")
     is_closed = models.BooleanField(default=False, verbose_name="مغلقة")
+
+    def clean(self):
+        if self.start_date and self.end_date and self.end_date < self.start_date:
+            raise ValidationError("تاريخ نهاية السنة المالية قبل بدايتها")
+        if self.name and len(str(self.name).strip()) > 30:
+            raise ValidationError("اسم السنة المالية أطول من 30 حرفًا")
+        clash = FiscalYear.objects.filter(name=self.name)
+        if self.pk:
+            clash = clash.exclude(pk=self.pk)
+        if self.name and clash.exists():
+            raise ValidationError("السنة المالية مسجلة من قبل")
 
     class Meta(Coded.Meta):
         verbose_name = "سنة مالية"
@@ -134,7 +150,18 @@ class JournalEntry(Coded):
         verbose_name = "قيد محاسبي"
         verbose_name_plural = "القيود المحاسبية"
 
+    def clean(self):
+        if self.is_posted and self.pk:
+            lines = list(self.lines.all())
+            debit = sum(line.debit for line in lines)
+            credit = sum(line.credit for line in lines)
+            if len(lines) < 2 or debit <= 0 or debit != credit:
+                raise ValidationError("لا يُرحّل قيد غير متوازن أو بلا سطرين على الأقل")
+        if self.is_posted and not self.pk:
+            raise ValidationError("أنشئ القيد بسطوره أولًا ثم رحّله بعد توازنه")
+
     def save(self, *args, **kwargs):
+        self.clean()
         if not self.code:
             self.code = next_code(type(self), "code", "JOU")
         self.reference = self.code
@@ -291,6 +318,10 @@ class InsuredPerson(Coded):
         verbose_name="نسبة التسميح الائتماني %", **PERCENT)
     credit_limit = models.DecimalField(verbose_name="الحد الائتماني", **MONEY)
     phone = models.CharField(max_length=40, blank=True, verbose_name="الهاتف")
+
+    def clean(self):
+        if (self.insurance_rate or 0) + (self.company_rate or 0) > 100:
+            raise ValidationError("مجموع نسبة التأمين ونسبة الشركة أكبر من 100%")
 
     class Meta(Coded.Meta):
         verbose_name = "مؤمّن عليه"

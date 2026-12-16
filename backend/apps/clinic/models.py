@@ -2,7 +2,7 @@
 from django.db import models
 
 from apps.accounting.models import Customer, InsuredPerson
-from apps.common import MONEY, PERCENT, Coded, TimeStamped
+from apps.common import MONEY, PERCENT, Coded, TimeStamped, validate_invoice
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -123,7 +123,13 @@ class Booking(Coded):
         verbose_name = "حجز"
         verbose_name_plural = "الحجوزات"
 
+    def clean(self):
+        validate_invoice(self.amount, self.discount, self.paid_amount,
+                         self.payment_type, self.insurance_pay_rate,
+                         self.insurance_company_id)
+
     def save(self, *args, **kwargs):
+        self.clean()
         if not self.pk:
             last = Booking.objects.filter(
                 booking_date=self.booking_date).order_by("-entry_number").first()

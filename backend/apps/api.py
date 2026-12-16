@@ -5,7 +5,7 @@ API fields and frontend pages always share the same names. Foreign keys
 also expose a read-only ``<field>_label`` for display in tables.
 """
 from django.contrib.auth import get_user_model
-from django.db import models
+from django.db import IntegrityError, models
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import ProtectedError
 from rest_framework import filters, mixins, serializers, viewsets
@@ -146,14 +146,30 @@ def make_viewset(model):
     def destroy(self, request, *args, **kwargs):
         try:
             return mixins.DestroyModelMixin.destroy(self, request, *args, **kwargs)
-        except ProtectedError:
+        except (ProtectedError, IntegrityError):
             return Response(
                 {"detail": "لا يمكن الحذف: هذا السجل مرتبط بسجلات أخرى. "
                            "عطّله بدل حذفه."}, status=409)
 
+    def create(self, request, *args, **kwargs):
+        try:
+            return mixins.CreateModelMixin.create(self, request, *args, **kwargs)
+        except IntegrityError:
+            return Response(
+                {"detail": "قيمة مكررة أو علاقة غير صحيحة — تحقق من البيانات"},
+                status=409)
+
+    def update(self, request, *args, **kwargs):
+        try:
+            return mixins.UpdateModelMixin.update(self, request, *args, **kwargs)
+        except IntegrityError:
+            return Response(
+                {"detail": "قيمة مكررة أو علاقة غير صحيحة — تحقق من البيانات"},
+                status=409)
+
     return type(f"{model.__name__}ViewSet", (viewsets.ModelViewSet,), {
         "queryset": model.objects.all().order_by("level", "code") if model.__name__ == "ChartAccount" else model.objects.all().order_by("id"),
-        "destroy": destroy,
+        "destroy": destroy, "create": create, "update": update,
         "serializer_class": make_serializer(model),
         "filter_backends": [filters.SearchFilter, filters.OrderingFilter],
         "search_fields": search,

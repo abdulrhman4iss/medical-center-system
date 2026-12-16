@@ -66,7 +66,7 @@ function seedDb() {
     { id: 2, code: "LAB-0002", barcode: "LAB-BC-0002", name_ar: "سكر صائم", name_en: "FBS", price: 1500, sample_type: "دم", normal_range: "70-99 mg/dL", group: 1, is_active: true }];
   db["lab-requests"] = [{ id: 1, code: "LREQ-0001", request_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 4500, discount: 0, insurance_pay_rate: 0, net_amount: 4500, is_active: true }];
   db["lab-request-items"] = [
-    { id: 1, request: 1, test: 1, barcode: "MED-BC-0001", quantity: 1, price: 3000 },
+    { id: 1, request: 1, test: 1, barcode: "LAB-BC-0001", quantity: 1, price: 3000 },
     { id: 2, request: 1, test: 2, barcode: "LAB-BC-0002", quantity: 1, price: 1500 }];
   db["booking-items"] = [
     { id: 1, booking: 1, clinic: 1, quantity: 1, price: 5000 },
@@ -185,7 +185,8 @@ function loadDb() {
 const saveDb = (db) => { localDbCache = db; localStorage.setItem(DB_KEY, JSON.stringify(db)); };
 // Arabic-tolerant search: hamza/taa-marbuta/alef-maqsura/diacritics/case.
 const norm = (v) => String(v ?? "").toLowerCase()
-  .replace(/[ً-ٰٟ]/g, "").replace(/[إأآ]/g, "ا")
+  .replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d))
+  .replace(/[ً-ٰٟـ]/g, "").replace(/[إأآ]/g, "ا")
   .replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/ؤ/g, "و").replace(/ئ/g, "ي");
 const matches = (row, nq) => !nq || norm(JSON.stringify(row)).includes(nq);
 // ---- Auto-generated codes/numbers (never typed by the user) ----
@@ -289,6 +290,16 @@ function localPrepare(db, endpoint, row) {
     row.remaining_amount = Math.max(0, row.net_amount - num("paid_amount")); }
   if (endpoint === "purchase-invoices")
     row.net_amount = Math.max(0, num("total_amount") - num("discount") + num("tax"));
+  if (endpoint === "currencies" && !(num("exchange_rate") > 0))
+    throw new Error("سعر الصرف يجب أن يكون أكبر من صفر");
+  if ("discount" in row && num("discount") > Math.max(num("amount"), num("total_amount"), num("price")) + num("tax"))
+    throw new Error("الخصم أكبر من إجمالي الفاتورة");
+  if ("paid_amount" in row && row.net_amount != null && num("paid_amount") > Number(row.net_amount) + 0.005)
+    throw new Error("المدفوع أكبر من صافي الفاتورة");
+  if (row.payment_type === "تأمين" && !(num("insurance_pay_rate") > 0))
+    throw new Error("دفع التأمين يحتاج نسبة تحمل التأمين أكبر من صفر");
+  if (num("insurance_pay_rate") > 0 && row.payment_type && row.payment_type !== "تأمين")
+    throw new Error("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين");
   return row;
 }
 const totalsByCurrency = (balances, currencies) => {
@@ -546,6 +557,10 @@ async function request(path, options = {}) {
       return await supabaseRequest(path, options);
     } catch (e) {
       if (e instanceof SupabaseUnavailable) {
+        // Never replay a write against local seed data: the server may
+        // have committed before a timeout, and local success would lie.
+        if ((options.method || "GET") !== "GET")
+          throw new Error("تعذر تأكيد الحفظ على قاعدة البيانات — لم يُحفظ محليًا. تحقق من الاتصال ثم أعد المحاولة بعد تحديث القائمة");
         localMode = true;
         return localRequest(path, options);
       }
@@ -926,6 +941,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const [deletedLineIds, setDeletedLineIds] = useState([]);
   const [linesLoading, setLinesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [linesLoadFailed, setLinesLoadFailed] = useState(false);
+  const savingRef = useRef(false);
   const lineCfg = INVOICE_LINES[entity.endpoint];
   const isJournal = entity.endpoint === "journal-entries";
   const lineToken = useRef(0);
@@ -964,6 +981,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     }
     setForm(initial);
     setDeletedLineIds([]);
+    setLinesLoadFailed(false);
+    setLines([]);
     setError("");
     const token = ++lineToken.current;
     if (isJournal) {
@@ -975,7 +994,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
           setLines(mine.length ? mine.map((r) => ({ key: lineKey(), id: r.id,
             account: r.account, debit: r.debit || "", credit: r.credit || "", note: r.note || "" }))
             : [blankJournalLine(), blankJournalLine()]); })
-        .catch((e) => { if (lineToken.current === token) setError(e.message); })
+        .catch((e) => { if (lineToken.current === token) { setLines([]); setLinesLoadFailed(true); setError(`تعذر تحميل سطور القيد — أغلق النافذة وأعد فتحها قبل الحفظ: ${e.message}`); } })
         .finally(() => { if (lineToken.current === token) setLinesLoading(false); });
       return;
     }
@@ -1007,7 +1026,7 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       })
       .catch((e) => { if (lineToken.current !== token) return;
         if (markerLines?.length) setLines(markerLines);
-        else { setLines([blankLine()]); setError(e.message); } })
+        else { setLines([]); setLinesLoadFailed(true); setError(`تعذر تحميل بنود الفاتورة — أغلق النافذة وأعد فتحها قبل الحفظ: ${e.message}`); } })
       .finally(() => { if (lineToken.current === token) setLinesLoading(false); });
   };
   useEffect(() => {
@@ -1037,7 +1056,12 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   // sent, no refetch of the list or relation tables afterwards.
   const save = async (e) => {
     e.preventDefault();
-    if (saving) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try { await saveInner(); } finally { savingRef.current = false; }
+  };
+  const saveInner = async () => {
+    if (linesLoadFailed) { setError("بنود هذا السجل لم تُحمّل — أغلق النافذة وأعد فتحها قبل الحفظ"); return; }
     const missing = (REQUIRED[entity.endpoint] || [])
       .filter((name) => form[name] === "" || form[name] == null ||
         (typeof form[name] === "string" && !form[name].trim()))
@@ -1080,13 +1104,19 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       if (lines.length < 2 || lines.some((l) => !l.account ||
           (Number(l.debit || 0) > 0) === (Number(l.credit || 0) > 0))) {
         setError("القيد يحتاج سطرين على الأقل، وكل سطر مدين أو دائن فقط"); return; }
+      if (!Number.isFinite(d) || !Number.isFinite(c) ||
+          lines.some((l) => [l.debit, l.credit].some((v) => v !== "" && v != null && (!Number.isFinite(Number(v)) || Number(v) < 0)))) {
+        setError("سطور القيد: أدخل مبالغ صحيحة غير سالبة"); return; }
       if (!(d > 0) || Math.abs(d - c) > 0.005) {
         setError(`القيد غير متوازن: المدين ${fmtMoney(d)} والدائن ${fmtMoney(c)}`); return; }
     }
     if (lineCfg) {
       if (linesLoading) { setError("انتظر تحميل بنود الفاتورة"); return; }
       if (!lines.length || lines.some((l) => !l.item ||
-          !(Number(l.quantity) > 0) || !(Number(l.price) >= 0) || l.price === "")) {
+          !Number.isFinite(Number(l.quantity)) || !(Number(l.quantity) > 0) ||
+          !Number.isFinite(Number(l.price)) || !(Number(l.price) >= 0) || l.price === "" ||
+          [l.tax, l.sale_price].some((v) => v != null && v !== "" && (!Number.isFinite(Number(v)) || Number(v) < 0)) ||
+          !Number.isFinite(Number(l.quantity) * Number(l.price)))) {
         setError("أضف بندًا واحدًا على الأقل: اختر البند واكتب كمية أكبر من صفر وسعرًا");
         return; }
       if (Number(form.discount || 0) > invoiceTotals(entity.endpoint, lines, form).subtotal +
@@ -1095,6 +1125,18 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       if (Number(form.paid_amount || 0) > invoiceTotals(entity.endpoint, lines, form).net) {
         setError("المدفوع أكبر من صافي الفاتورة"); return; }
     }
+    if (form.payment_type === "تأمين") {
+      if ("insurance_company" in form && !form.insurance_company) {
+        setError("اختر شركة التأمين لأن نوع الدفع تأمين"); return; }
+      if (!(Number(form.insurance_pay_rate || 0) > 0)) {
+        setError("اكتب نسبة تحمل التأمين أكبر من صفر"); return; }
+    }
+    if (Number(form.insurance_pay_rate || 0) > 0 && form.payment_type &&
+        form.payment_type !== "تأمين") {
+      setError("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين"); return; }
+    if (form.payment_type === "آجل" && "customer" in form && !form.customer &&
+        !form.patient) {
+      setError("الدفع الآجل يحتاج عميلًا أو مريضًا مسجلًا"); return; }
     const body = { ...form };
     for (const [name, , type] of entity.fields) {
       if (body[name] === "") {
@@ -1862,7 +1904,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     const r = (data[ep] || []).find((x) => x.id === Number(id));
     return r ? (r.name_ar || r.name || r.code || `#${r.id}`) : "—";
   };
-  const inPeriod = (d) => (!from || (d || "") >= from) && (!to || (d || "") <= to);
+  const inPeriod = (d) => { const day = String(d || "").slice(0, 10); return (!from && !to) || (day && (!from || day >= from) && (!to || day <= to)); };
   const linkedEntries = (ep, id) => entries.filter((e) => {
     const src = sourceEndpointOf(e);
     return src && src.endpoint === ep && src.id === Number(id); });
@@ -2315,7 +2357,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     </div>);
   } else if (tab === "booking-movements") {
 
-    const rows = (data.bookings || []).filter((r) => inPeriod(r.booking_date))
+    const rows = (data.bookings || []).filter((r) => r.is_active !== false && !["ملغي", "أُلغي", "ملغاة", "مرتجعة"].includes(r.status) && inPeriod(r.booking_date))
       .sort((a, b) => String(a.booking_date).localeCompare(String(b.booking_date)) || a.id - b.id);
     const tot = rows.reduce((t, r) => ({ amount: t.amount + Number(r.amount || 0),
       discount: t.discount + Number(r.discount || 0),
@@ -2345,7 +2387,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     </>);
   } else if (tab === "lab-movements") {
     const items = data["lab-request-items"] || [], results = data["lab-results"] || [];
-    const rows = (data["lab-requests"] || []).filter((r) => inPeriod(r.request_date))
+    const rows = (data["lab-requests"] || []).filter((r) => r.is_active !== false && !["ملغي", "أُلغي", "ملغاة", "مرتجعة"].includes(r.status) && inPeriod(r.request_date))
       .sort((a, b) => String(a.request_date).localeCompare(String(b.request_date)) || a.id - b.id);
     const tot = rows.reduce((t, r) => ({ total: t.total + Number(r.total_amount || 0),
       discount: t.discount + Number(r.discount || 0),
@@ -2394,7 +2436,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     </>);
   } else if (tab === "pharmacy-movements") {
     const items = data["pharmacy-invoice-items"] || [];
-    const rows = (data["pharmacy-invoices"] || []).filter((r) => inPeriod(r.invoice_date))
+    const rows = (data["pharmacy-invoices"] || []).filter((r) => r.is_active !== false && !["ملغي", "أُلغي", "ملغاة", "مرتجعة"].includes(r.status) && inPeriod(r.invoice_date))
       .sort((a, b) => String(a.invoice_date).localeCompare(String(b.invoice_date)) || a.id - b.id);
     const tot = rows.reduce((t, r) => ({ total: t.total + Number(r.total_amount || 0),
       discount: t.discount + Number(r.discount || 0),
