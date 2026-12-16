@@ -34,8 +34,12 @@ export const GROUPS = [
       n("debit", "مدين"), n("credit", "دائن"), t("note", "ملاحظة")]],
     ["journal-entries", "القيود المحاسبية", [
       code, d("entry_date", "تاريخ القيد"), ta("description", "البيان"),
-      auto("reference", "المرجع (تلقائي)"), rel("currency", "العملة", "currencies"),
-      b("is_posted", "مرحّل"), active]],
+      sel("source_type", "نوع المصدر",
+          ["يدوي", "حجز واستقبال", "فاتورة شراء", "فاتورة صيدلية",
+           "طلب مختبر", "طلب أشعة", "رصيد افتتاحي"]),
+      n("source_id", "رقم المصدر (ID)"),
+      rel("currency", "العملة", "currencies"),
+      b("is_posted", "مرحّل"), auto("reference", "المرجع (تلقائي)"), active]],
     ["journal-lines", "سطور القيود", [
       rel("entry", "القيد", "journal-entries"),
       rel("account", "الحساب", "chart-accounts"),

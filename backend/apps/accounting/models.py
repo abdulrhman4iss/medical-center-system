@@ -124,6 +124,10 @@ class JournalEntry(Coded):
     currency = models.ForeignKey(Currency, null=True, blank=True,
                                  related_name="journal_entries",
                                  verbose_name="العملة", **PROTECT)
+    source_type = models.CharField(max_length=50, default="يدوي",
+                                   verbose_name="نوع المصدر")
+    source_id = models.BigIntegerField(null=True, blank=True,
+                                       verbose_name="رقم المصدر")
     is_posted = models.BooleanField(default=False, verbose_name="مرحّل")
 
     class Meta(Coded.Meta):

@@ -229,6 +229,8 @@ create table if not exists public.journal_entries (
   description text default '' not null,
   reference varchar(100) default '' not null,
   currency bigint references public.currencies(id) on delete restrict,
+  source_type varchar(50) default 'يدوي' not null,
+  source_id bigint,
   is_posted boolean default false not null,
   is_active boolean not null default true,
   created_at timestamptz not null default now(),
@@ -827,6 +829,9 @@ create index if not exists account_balances_account_idx on public.account_balanc
 create index if not exists account_balances_fiscal_year_idx on public.account_balances (fiscal_year);
 create index if not exists account_balances_currency_idx on public.account_balances (currency);
 create index if not exists journal_entries_currency_idx on public.journal_entries (currency);
+alter table public.journal_entries add column if not exists source_type varchar(50) default 'يدوي' not null;
+alter table public.journal_entries add column if not exists source_id bigint;
+create index if not exists journal_entries_source_idx on public.journal_entries (source_type, source_id);
 create index if not exists journal_lines_entry_idx on public.journal_lines (entry);
 create index if not exists journal_lines_account_idx on public.journal_lines (account);
 create index if not exists payment_methods_account_idx on public.payment_methods (account);

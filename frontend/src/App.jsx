@@ -269,7 +269,8 @@ async function sbFetch(table, query = "", options = {}) {
     if (data?.code === "23514") throw new Error("قيمة غير مقبولة: تحقق من النسب والمبالغ والمدين/الدائن");
     if (["22P02", "22007", "22008"].includes(data?.code))
       throw new Error("صيغة غير صحيحة: تحقق من الأرقام والتواريخ والوقت");
-    throw new Error(data?.message || data?.hint || `خطأ ${res.status}`);
+    const err = new Error(data?.message || data?.hint || `خطأ ${res.status}`);
+    err.code = data?.code; throw err;
   }
   return { res, data };
 }
@@ -368,20 +369,34 @@ async function supabaseRequest(path, options = {}) {
     return { results: rows };
   }
   const body = options.body ? sbSanitize(endpoint, JSON.parse(options.body)) : {};
+  const sbWrite = async (query, method2, payload) => {
+    try {
+      return await sbFetch(table, query, { method: method2,
+        headers: { Prefer: "return=representation" },
+        body: JSON.stringify(payload) });
+    } catch (e) {
+      // Live schema may predate source_type/source_id: retry without them
+      // (the [مصدر endpoint#id] marker in description keeps traceability).
+      if (["PGRST204", "42703"].includes(e.code) &&
+          ("source_type" in payload || "source_id" in payload)) {
+        const { source_type, source_id, ...rest } = payload;
+        return sbFetch(table, query, { method: method2,
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify(rest) });
+      }
+      throw e;
+    }
+  };
   if (method === "POST") {
-    const { data } = await sbFetch(table, `?select=${selectCols(endpoint)}`, {
-      method: "POST", headers: { Prefer: "return=representation" },
-      body: JSON.stringify(body) });
+    const { data } = await sbWrite(`?select=${selectCols(endpoint)}`, "POST", body);
     const saved=(await sbEnrich(endpoint, data || []))[0] || {};
     if(rowsCache.has(endpoint)) rowsCache.set(endpoint,[saved,...rowsCache.get(endpoint)]);
     if(optionsCache.has(endpoint)) optionsCache.set(endpoint,[saved,...optionsCache.get(endpoint)]);
     return saved;
   }
   if (method === "PATCH") {
-    const { data } = await sbFetch(table,
-      `?id=eq.${id}&select=${selectCols(endpoint)}`, {
-        method: "PATCH", headers: { Prefer: "return=representation" },
-        body: JSON.stringify(body) });
+    const { data } = await sbWrite(
+      `?id=eq.${id}&select=${selectCols(endpoint)}`, "PATCH", body);
     if (!data?.length) throw new Error("السجل غير موجود");
     const saved=(await sbEnrich(endpoint, data))[0];
     for(const c of [rowsCache,optionsCache]) if(c.has(endpoint))
@@ -451,6 +466,22 @@ const ICONS = {
 };
 const GROUP_ICONS = {"المحاسبة والأستاذ العام":"📚","العملاء والتأمين":"🛡️","المخزون والمشتريات":"📦","المستخدمون والصلاحيات":"🔐","العيادة والاستقبال":"🏥","الأشعة":"🩻","المختبر":"🔬","الصيدلية":"💊"};
 const iconOf = (endpoint) => ICONS[endpoint] || "✚";
+// ---- Reports / traceability: journal entry <-> source document ----
+const SOURCE_TYPES = { "حجز واستقبال": "bookings", "فاتورة شراء": "purchase-invoices",
+  "فاتورة صيدلية": "pharmacy-invoices", "طلب مختبر": "lab-requests",
+  "طلب أشعة": "radiology-requests", "رصيد افتتاحي": "account-balances" };
+const SOURCE_ENDPOINTS = [...new Set(Object.values(SOURCE_TYPES))];
+const sourceEndpointOf = (entry) => {
+  if (!entry) return null;
+  const m = String(entry.description || "").match(/\[مصدر\s+([a-z-]+)#(\d+)\]/);
+  if (m) return { endpoint: m[1], id: Number(m[2]) };
+  const ep = SOURCE_TYPES[entry.source_type];
+  return ep && Number(entry.source_id) > 0 ? { endpoint: ep, id: Number(entry.source_id) } : null;
+};
+const cleanDesc = (entry) => String(entry?.description || "")
+  .replace(/\s*\[مصدر\s+[a-z-]+#\d+\]/g, "").trim();
+const fmtMoney = (v) => Number(v || 0).toLocaleString("en-US",
+  { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const optionsCache = new Map(), optionsInflight = new Map();
 const pageCache = new Map(); let dashCache = null;
@@ -557,11 +588,11 @@ const REQUIRED = {
   medicines:["name_ar"],"pharmacy-invoices":["invoice_date"],
   "pharmacy-invoice-items":["invoice","medicine"],
 };
-function EntityPage({ entity, notify, onBack }) {
+function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill }) {
   const [allRows, setAllRows] = useState(() => pageCache.get(entity.endpoint) || []);
   const [loading, setLoading] = useState(() => !pageCache.has(entity.endpoint));
-  const [search, setSearch] = useState("");
-  const [debounced, setDebounced] = useState("");
+  const [search, setSearch] = useState(initialSearch || "");
+  const [debounced, setDebounced] = useState(initialSearch || "");
   const [visible, setVisible] = useState(100);
   const [editing, setEditing] = useState(null); // null | {} | row
   const [form, setForm] = useState({});
@@ -598,6 +629,15 @@ function EntityPage({ entity, notify, onBack }) {
     }
     setForm(initial);
   };
+  useEffect(() => {
+    if (!prefill) return;
+    const initial = {};
+    for (const [name, , type] of entity.fields)
+      initial[name] = type === "checkbox" ? name === "is_active" : "";
+    setForm({ ...initial, ...prefill });
+    setEditing({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const onFieldChange = useCallback(
     (name, value) => setForm((f) => ({ ...f, [name]: value })), []);
 
@@ -674,6 +714,12 @@ function EntityPage({ entity, notify, onBack }) {
       body.net_amount = Math.max(0, Number(body.total_amount||0) - Number(body.discount||0));
     if (entity.endpoint === "radiology-requests")
       body.remaining_amount = Math.max(0, Number(body.price||0) - Number(body.paid_amount||0));
+    if (entity.endpoint === "journal-entries") {
+      const ep = SOURCE_TYPES[body.source_type];
+      if (ep && Number(body.source_id) > 0 &&
+          !String(body.description || "").includes(`[مصدر ${ep}#${body.source_id}]`))
+        body.description = `${body.description || ""} [مصدر ${ep}#${body.source_id}]`.trim();
+    }
     delete body.user_number;
     const isEdit = Boolean(editing.id);
     const prevRows = allRows, prevEditing = editing;
@@ -766,6 +812,13 @@ function EntityPage({ entity, notify, onBack }) {
                 {columns.map((field) => (
                   <td key={field[0]} style={entity.endpoint === "chart-accounts" && field[0] === "name" ? {paddingInlineStart: `${8 + (Number(row.level||1)-1)*18}px`} : undefined}>{["is_active","is_posted"].includes(field[0]) ? <span className={`badge ${row[field[0]] ? "on" : "off"}`}><i/>{cell(row, field)}</span> : String(cell(row, field))}</td>))}
                 <td className="actions">
+                  {(SOURCE_ENDPOINTS.includes(entity.endpoint) ||
+                    ["journal-entries", "chart-accounts"].includes(entity.endpoint)) && (
+                    <button onClick={() => onTrace(entity.endpoint, row)}
+                            title="الأثر في الأستاذ العام والتتبع">📊 تتبع</button>)}
+                  {entity.endpoint === "journal-entries" && sourceEndpointOf(row) && (
+                    <button onClick={() => onTrace("source", row)}
+                            title="فتح المستند المصدر">↩ المصدر</button>)}
                   <button onClick={() => openForm(row)}>✏️ تعديل</button>
                   <button className="danger" onClick={() => remove(row)}>
                     🗑️ حذف
@@ -812,6 +865,367 @@ function EntityPage({ entity, notify, onBack }) {
   );
 }
 
+// ---- Accounting reports: statement / trial balance / GL rollup / journal /
+// source traceability. Computed from opening balances + journal lines;
+// only posted entries affect the GL unless the toggle is switched off.
+function ReportsPage({ go, goEntity, trace, onBack }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [tab, setTab] = useState(trace?.tab || "trial");
+  const [currency, setCurrency] = useState("");
+  const [fiscalYear, setFiscalYear] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [postedOnly, setPostedOnly] = useState(true);
+  const [hideZero, setHideZero] = useState(true);
+  const [accountId, setAccountId] = useState(trace?.accountId || "");
+  const [entryId, setEntryId] = useState(trace?.entryId || "");
+  const [sourceEp, setSourceEp] = useState(trace?.sourceEndpoint || "bookings");
+  const [sourceId, setSourceId] = useState(trace?.sourceId || "");
+  const [sourceSearch, setSourceSearch] = useState("");
+
+  useEffect(() => {
+    const eps = ["chart-accounts", "account-balances", "journal-entries",
+      "journal-lines", "currencies", "fiscal-years", ...SOURCE_ENDPOINTS];
+    Promise.all(eps.map((ep) => request(`/${ep}/?page_size=500`)
+      .then((d) => [ep, listOf(d)]).catch(() => [ep, []])))
+      .then((pairs) => {
+        const out = Object.fromEntries(pairs);
+        setData(out);
+        if (!currency && out.currencies.length) setCurrency(String(out.currencies[0].id));
+      })
+      .catch((e) => setError(e.message));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const calc = useMemo(() => {
+    if (!data) return null;
+    const accounts = sortChart(data["chart-accounts"]);
+    const byId = new Map(accounts.map((a) => [a.id, a]));
+    const entries = data["journal-entries"];
+    const entryById = new Map(entries.map((e) => [e.id, e]));
+    const cur = currency ? Number(currency) : null;
+    const inRange = (d) => (!from || (d || "") >= from) && (!to || (d || "") <= to);
+    const entryOk = (e) => e && inRange(e.entry_date) &&
+      (!cur || Number(e.currency) === cur) && (!postedOnly || e.is_posted);
+    const per = new Map(accounts.map((a) => [a.id,
+      { account: a, openD: 0, openC: 0, moveD: 0, moveC: 0 }]));
+    for (const b of data["account-balances"]) {
+      if (cur && Number(b.currency) !== cur) continue;
+      if (fiscalYear && Number(b.fiscal_year) !== Number(fiscalYear)) continue;
+      const r = per.get(b.account); if (!r) continue;
+      r.openD += Number(b.debit || 0); r.openC += Number(b.credit || 0);
+    }
+    const lines = data["journal-lines"].filter((l) => entryOk(entryById.get(l.entry)));
+    for (const l of lines) {
+      const r = per.get(l.account); if (!r) continue;
+      r.moveD += Number(l.debit || 0); r.moveC += Number(l.credit || 0);
+    }
+    const finish = (r) => ({ ...r,
+      net: (r.openD + r.moveD) - (r.openC + r.moveC),
+      closeD: Math.max(0, (r.openD + r.moveD) - (r.openC + r.moveC)),
+      closeC: Math.max(0, (r.openC + r.moveC) - (r.openD + r.moveD)) });
+    const leafRows = accounts.filter((a) => Number(a.level) === 6)
+      .map((a) => finish(per.get(a.id)));
+    // GL rollup: add every account into its parent, deepest first.
+    const roll = new Map(accounts.map((a) => [a.id, { ...per.get(a.id) }]));
+    for (const a of [...accounts].sort((x, y) => (y.level || 0) - (x.level || 0))) {
+      if (!a.parent || !roll.has(a.parent)) continue;
+      const child = roll.get(a.id), parent = roll.get(a.parent);
+      parent.openD += child.openD; parent.openC += child.openC;
+      parent.moveD += child.moveD; parent.moveC += child.moveC;
+    }
+    const rollRows = accounts.map((a) => finish(roll.get(a.id)));
+    const totals = leafRows.reduce((t, r) => ({
+      openD: t.openD + r.openD, openC: t.openC + r.openC,
+      moveD: t.moveD + r.moveD, moveC: t.moveC + r.moveC,
+      closeD: t.closeD + r.closeD, closeC: t.closeC + r.closeC }),
+      { openD: 0, openC: 0, moveD: 0, moveC: 0, closeD: 0, closeC: 0 });
+    const descendants = (rootId) => {
+      const out = new Set([Number(rootId)]);
+      let grew = true;
+      while (grew) { grew = false;
+        for (const a of accounts)
+          if (a.parent && out.has(a.parent) && !out.has(a.id)) { out.add(a.id); grew = true; } }
+      return out;
+    };
+    return { accounts, byId, entries, entryById, lines, leafRows, rollRows,
+             totals, descendants, per };
+  }, [data, currency, fiscalYear, from, to, postedOnly]);
+
+  if (!data) return <section><div className="page-help">جارٍ تحميل التقارير…</div>
+    {error && <div className="alert">{error}</div>}</section>;
+  const { accounts, byId, entries, entryById, lines, leafRows, rollRows, totals } = calc;
+  const curCode = data.currencies.find((c) => c.id === Number(currency))?.code || "";
+  const hasAmount = (r) => r.openD || r.openC || r.moveD || r.moveC;
+  const openStatement = (id) => { setAccountId(String(id)); setTab("statement"); };
+  const openEntry = (id) => { setEntryId(id); setTab("journal"); };
+  const openSource = (entry) => {
+    const src = sourceEndpointOf(entry); if (!src) return;
+    const doc = (data[src.endpoint] || []).find((r) => r.id === src.id);
+    goEntity(src.endpoint, doc?.code || String(src.id));
+  };
+  const sourceLabel = (entry) => {
+    const src = sourceEndpointOf(entry); if (!src) return "يدوي";
+    const doc = (data[src.endpoint] || []).find((r) => r.id === src.id);
+    return `${ENTITIES[src.endpoint]?.title || src.endpoint}: ${doc ? labelOf(doc) : `#${src.id}`}`;
+  };
+  const entryLines = (id) => data["journal-lines"].filter((l) => l.entry === id);
+  const entryTotals = (id) => entryLines(id).reduce((t, l) => ({
+    d: t.d + Number(l.debit || 0), c: t.c + Number(l.credit || 0) }), { d: 0, c: 0 });
+
+  const tabs = [["statement", "كشف حساب"], ["trial", "ميزان المراجعة"],
+    ["gl", "الأستاذ العام"], ["journal", "تقرير القيود"], ["trace", "تتبع المصدر"]];
+  const num = (v) => <td className="num">{v ? fmtMoney(v) : "—"}</td>;
+
+  let body = null;
+  if (tab === "trial") {
+    const rows = leafRows.filter((r) => !hideZero || hasAmount(r));
+    const diff = totals.closeD - totals.closeC;
+    body = (<>
+      <div className="page-help">ميزان المراجعة {curCode && `(${curCode})`} — أرصدة افتتاحية
+        + حركات القيود {postedOnly ? "المرحّلة" : "كلها"} على حسابات المستوى السادس.
+        {Math.abs(diff) < 0.005
+          ? " ✅ الميزان متوازن: إجمالي المدين = إجمالي الدائن."
+          : ` ⚠️ فرق ${fmtMoney(Math.abs(diff))} — راجع الأرصدة الافتتاحية أو قيودًا غير متوازنة.`}</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>الحساب</th><th>افتتاحي مدين</th><th>افتتاحي دائن</th>
+          <th>حركة مدين</th><th>حركة دائن</th><th>ختامي مدين</th><th>ختامي دائن</th></tr></thead>
+        <tbody>
+          {rows.map((r) => <tr key={r.account.id}>
+            <td><button className="link-btn" onClick={() => openStatement(r.account.id)}>
+              {r.account.code} - {r.account.name}</button></td>
+            {num(r.openD)}{num(r.openC)}{num(r.moveD)}{num(r.moveC)}{num(r.closeD)}{num(r.closeC)}</tr>)}
+          {!rows.length && <tr><td colSpan={7} className="empty">لا أرصدة أو حركات بهذه الفلاتر</td></tr>}
+          <tr className="totals-row"><td>الإجمالي</td>{num(totals.openD)}{num(totals.openC)}
+            {num(totals.moveD)}{num(totals.moveC)}{num(totals.closeD)}{num(totals.closeC)}</tr>
+        </tbody></table></div></>);
+  } else if (tab === "gl") {
+    const rows = rollRows.filter((r) => !hideZero || hasAmount(r));
+    body = (<>
+      <div className="page-help">الأستاذ العام مجمّعًا: كل حساب أب يجمع أبناءه حتى المستوى السادس.
+        اضغط أي حساب لفتح كشف حسابه.</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>الحساب</th><th>المستوى</th><th>افتتاحي (صافي)</th>
+          <th>حركة مدين</th><th>حركة دائن</th><th>الرصيد الختامي</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.account.id}
+            className={Number(r.account.level) === 6 ? "" : "gl-parent"}>
+            <td style={{ paddingInlineStart: `${8 + (Number(r.account.level || 1) - 1) * 18}px` }}>
+              <button className="link-btn" onClick={() => openStatement(r.account.id)}>
+                {r.account.code} - {r.account.name}</button></td>
+            <td>{r.account.level}</td>
+            <td className="num">{fmtMoney(r.openD - r.openC)}</td>
+            {num(r.moveD)}{num(r.moveC)}
+            <td className="num"><b>{fmtMoney(Math.abs(r.net))}</b> {r.net >= 0 ? "مدين" : "دائن"}</td>
+          </tr>)}
+          {!rows.length && <tr><td colSpan={6} className="empty">لا حركات بهذه الفلاتر</td></tr>}
+        </tbody></table></div></>);
+  } else if (tab === "statement") {
+    const sel = accountId || leafRows.find(hasAmount)?.account.id || accounts[0]?.id;
+    const ids = calc.descendants(sel);
+    const opening = [...ids].reduce((sum, id) => {
+      const r = calc.per.get(id); return sum + (r ? r.openD - r.openC : 0); }, 0);
+    const rows = lines.filter((l) => ids.has(l.account))
+      .sort((a, b) => String(entryById.get(a.entry)?.entry_date || "")
+        .localeCompare(String(entryById.get(b.entry)?.entry_date || "")) ||
+        a.entry - b.entry || a.id - b.id);
+    let running = opening;
+    body = (<>
+      <div className="report-filters">
+        <label className="field"><span>الحساب</span>
+          <select value={sel || ""} onChange={(e) => setAccountId(e.target.value)}>
+            {accounts.map((a) => <option key={a.id} value={a.id}>
+              {"— ".repeat(Math.max(0, (a.level || 1) - 1))}{a.code} - {a.name}</option>)}
+          </select></label>
+      </div>
+      <div className="page-help">كشف حساب {byId.get(Number(sel))?.code} - {byId.get(Number(sel))?.name}
+        {curCode && ` (${curCode})`} — الرصيد الافتتاحي {fmtMoney(Math.abs(opening))}
+        {opening >= 0 ? " مدين" : " دائن"}. اضغط رقم القيد لتتبّعه، أو المصدر لفتح مستنده.</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>التاريخ</th><th>القيد</th><th>البيان / المصدر</th>
+          <th>مدين</th><th>دائن</th><th>الرصيد الجاري</th></tr></thead>
+        <tbody>
+          <tr className="gl-parent"><td colSpan={3}>رصيد افتتاحي</td>
+            {num(Math.max(0, opening))}{num(Math.max(0, -opening))}
+            <td className="num">{fmtMoney(Math.abs(opening))} {opening >= 0 ? "مدين" : "دائن"}</td></tr>
+          {rows.map((l) => { const e = entryById.get(l.entry);
+            running += Number(l.debit || 0) - Number(l.credit || 0);
+            return <tr key={l.id}>
+              <td>{e?.entry_date || "—"}</td>
+              <td><button className="link-btn" onClick={() => openEntry(l.entry)}>
+                {e?.code || `#${l.entry}`}</button></td>
+              <td>{cleanDesc(e) || l.note || "—"}
+                {sourceEndpointOf(e) && <> — <button className="link-btn"
+                  onClick={() => openSource(e)}>↩ {sourceLabel(e)}</button></>}</td>
+              {num(Number(l.debit || 0))}{num(Number(l.credit || 0))}
+              <td className="num">{fmtMoney(Math.abs(running))} {running >= 0 ? "مدين" : "دائن"}</td>
+            </tr>; })}
+          {!rows.length && <tr><td colSpan={6} className="empty">
+            لا حركات مرحّلة على هذا الحساب بهذه الفلاتر</td></tr>}
+        </tbody></table></div></>);
+  } else if (tab === "journal") {
+    const rows = entries
+      .filter((e) => (!from || (e.entry_date || "") >= from) &&
+        (!to || (e.entry_date || "") <= to) &&
+        (!currency || Number(e.currency) === Number(currency)))
+      .sort((a, b) => String(a.entry_date).localeCompare(String(b.entry_date)) || a.id - b.id);
+    body = (<>
+      <div className="page-help">تقرير القيود: كل قيد بمجموعه وتوازنه ومصدره وأثره في الأستاذ.
+        القيد غير المرحّل لا يؤثر في الأرصدة حتى يُرحّل.</div>
+      <div className="card table-wrap"><table>
+        <thead><tr><th>القيد</th><th>التاريخ</th><th>البيان</th><th>المصدر</th>
+          <th>مدين</th><th>دائن</th><th>الحالة</th><th>الأثر</th></tr></thead>
+        <tbody>{rows.map((e) => { const t = entryTotals(e.id);
+          const balanced = Math.abs(t.d - t.c) < 0.005;
+          return <tr key={e.id} className={entryId === e.id ? "row-focus" : ""}>
+            <td><button className="link-btn" onClick={() => setEntryId(entryId === e.id ? "" : e.id)}>
+              {e.code || `#${e.id}`}</button></td>
+            <td>{e.entry_date}</td><td>{cleanDesc(e) || "—"}</td>
+            <td>{sourceEndpointOf(e)
+              ? <button className="link-btn" onClick={() => openSource(e)}>↩ {sourceLabel(e)}</button>
+              : "يدوي"}</td>
+            {num(t.d)}{num(t.c)}
+            <td><span className={`badge ${e.is_posted ? "on" : "warn"}`}><i/>
+              {e.is_posted ? "مرحّل" : "غير مرحّل"}</span>{" "}
+              <span className={`badge ${balanced ? "info" : "danger"}`}><i/>
+              {balanced ? "متوازن" : "غير متوازن"}</span></td>
+            <td>{e.is_posted ? "داخل الأستاذ" : "لا أثر بعد"}</td></tr>; })}
+          {!rows.length && <tr><td colSpan={8} className="empty">لا قيود بهذه الفلاتر</td></tr>}
+        </tbody></table></div>
+      {entryId && entryById.get(entryId) && (
+        <div className="card balance-summary">
+          <h2>سطور القيد {entryById.get(entryId).code} — أثره في الأستاذ العام</h2>
+          <div className="table-wrap"><table>
+            <thead><tr><th>الحساب</th><th>مدين</th><th>دائن</th><th>ملاحظة</th></tr></thead>
+            <tbody>{entryLines(entryId).map((l) => <tr key={l.id}>
+              <td><button className="link-btn" onClick={() => openStatement(l.account)}>
+                {byId.get(l.account)?.code} - {byId.get(l.account)?.name}</button></td>
+              {num(Number(l.debit || 0))}{num(Number(l.credit || 0))}<td>{l.note || "—"}</td></tr>)}
+              {!entryLines(entryId).length &&
+                <tr><td colSpan={4} className="empty">القيد بلا سطور بعد</td></tr>}
+            </tbody></table></div>
+          {sourceEndpointOf(entryById.get(entryId)) &&
+            <button className="primary" onClick={() => openSource(entryById.get(entryId))}>
+              ↩ فتح المستند المصدر</button>}
+        </div>)}
+    </>);
+  } else if (tab === "trace") {
+    const docs = (data[sourceEp] || []).filter((r) =>
+      !sourceSearch || norm(JSON.stringify(r)).includes(norm(sourceSearch)));
+    const doc = docs.find((r) => r.id === Number(sourceId)) || docs[0];
+    const linked = doc ? entries.filter((e) => {
+      const src = sourceEndpointOf(e);
+      return src && src.endpoint === sourceEp && src.id === doc.id; }) : [];
+    const effect = new Map();
+    for (const e of linked) for (const l of entryLines(e.id)) {
+      const r = effect.get(l.account) || { d: 0, c: 0, postedD: 0, postedC: 0 };
+      r.d += Number(l.debit || 0); r.c += Number(l.credit || 0);
+      if (e.is_posted) { r.postedD += Number(l.debit || 0); r.postedC += Number(l.credit || 0); }
+      effect.set(l.account, r);
+    }
+    const typeName = Object.keys(SOURCE_TYPES).find((k) => SOURCE_TYPES[k] === sourceEp);
+    body = (<>
+      <div className="report-filters">
+        <label className="field"><span>نوع المستند</span>
+          <select value={sourceEp} onChange={(e) => { setSourceEp(e.target.value); setSourceId(""); }}>
+            {SOURCE_ENDPOINTS.map((ep) => <option key={ep} value={ep}>{ENTITIES[ep]?.title || ep}</option>)}
+          </select></label>
+        <label className="field"><span>بحث</span>
+          <input value={sourceSearch} onChange={(e) => setSourceSearch(e.target.value)}
+                 placeholder="رمز أو اسم…" /></label>
+        <label className="field"><span>المستند</span>
+          <select value={doc?.id || ""} onChange={(e) => setSourceId(e.target.value)}>
+            {docs.map((r) => <option key={r.id} value={r.id}>{labelOf(r)}</option>)}
+          </select></label>
+      </div>
+      {!doc && <div className="page-help">لا مستندات من هذا النوع بعد.</div>}
+      {doc && (<>
+        <div className="page-help">تتبع {ENTITIES[sourceEp]?.title}: <b>{labelOf(doc)}</b> —
+          {linked.length
+            ? ` مرتبط بـ ${linked.length} قيد. الأثر المرحّل داخل الأستاذ، وغير المرحّل لا أثر له بعد.`
+            : " لا قيد مرتبط به بعد، فأثره في الأستاذ العام صفر حتى يُنشأ قيد ويُرحّل."}</div>
+        <div className="page-actions">
+          <button className="primary" onClick={() => goEntity(sourceEp, doc.code || String(doc.id))}>
+            فتح المستند</button>
+          <button className="primary" onClick={() => go("journal-entries", {
+            entry_date: new Date().toISOString().slice(0, 10),
+            description: `قيد ${ENTITIES[sourceEp]?.title || ""} ${labelOf(doc)}`,
+            source_type: typeName || "يدوي", source_id: doc.id,
+            currency: currency ? Number(currency) : "" })}>
+            ＋ إنشاء قيد مرتبط بهذا المستند</button>
+        </div>
+        {!!linked.length && <div className="card table-wrap"><table>
+          <thead><tr><th>القيد</th><th>التاريخ</th><th>البيان</th><th>مدين</th>
+            <th>دائن</th><th>الحالة</th></tr></thead>
+          <tbody>{linked.map((e) => { const t = entryTotals(e.id); return <tr key={e.id}>
+            <td><button className="link-btn" onClick={() => openEntry(e.id)}>{e.code}</button></td>
+            <td>{e.entry_date}</td><td>{cleanDesc(e) || "—"}</td>{num(t.d)}{num(t.c)}
+            <td><span className={`badge ${e.is_posted ? "on" : "warn"}`}><i/>
+              {e.is_posted ? "مرحّل — داخل الأستاذ" : "غير مرحّل — لا أثر بعد"}</span></td>
+          </tr>; })}</tbody></table></div>}
+        {!!effect.size && <div className="card balance-summary">
+          <h2>الأثر في الأستاذ العام</h2>
+          <div className="table-wrap"><table>
+            <thead><tr><th>الحساب</th><th>مدين مرحّل</th><th>دائن مرحّل</th>
+              <th>صافي الأثر</th></tr></thead>
+            <tbody>{[...effect.entries()].map(([accId, r]) => <tr key={accId}>
+              <td><button className="link-btn" onClick={() => openStatement(accId)}>
+                {byId.get(accId)?.code} - {byId.get(accId)?.name}</button></td>
+              {num(r.postedD)}{num(r.postedC)}
+              <td className="num">{fmtMoney(Math.abs(r.postedD - r.postedC))}
+                {r.postedD >= r.postedC ? " مدين" : " دائن"}</td></tr>)}
+            </tbody></table></div></div>}
+      </>)}
+    </>);
+  }
+
+  return (
+    <section>
+      <div className="page-head">
+        <div className="page-title">
+          <span className="page-ic" aria-hidden="true">📊</span>
+          <div><h1>التقارير المحاسبية والتتبع</h1>
+            <p>كشف حساب • ميزان مراجعة • أستاذ عام • قيود • مصدر ↔ قيد</p></div>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="back-btn" onClick={onBack}>
+            <span aria-hidden="true">→</span> رجوع</button>
+          <button className="primary" onClick={() => window.print()}>🖨️ طباعة</button>
+        </div>
+      </div>
+      {error && <div className="alert">{error}</div>}
+      <div className="report-filters card">
+        <label className="field"><span>العملة</span>
+          <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
+            <option value="">كل العملات (لا يُنصح)</option>
+            {data.currencies.map((c) => <option key={c.id} value={c.id}>
+              {c.code} - {c.name_ar}</option>)}
+          </select></label>
+        <label className="field"><span>السنة المالية (للافتتاحي)</span>
+          <select value={fiscalYear} onChange={(e) => setFiscalYear(e.target.value)}>
+            <option value="">كل السنوات</option>
+            {data["fiscal-years"].map((y) => <option key={y.id} value={y.id}>{y.name}</option>)}
+          </select></label>
+        <label className="field"><span>من تاريخ</span>
+          <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
+        <label className="field"><span>إلى تاريخ</span>
+          <input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+        <label className="check"><input type="checkbox" checked={postedOnly}
+          onChange={(e) => setPostedOnly(e.target.checked)} /> المرحّلة فقط تؤثر</label>
+        <label className="check"><input type="checkbox" checked={hideZero}
+          onChange={(e) => setHideZero(e.target.checked)} /> إخفاء الصفرية</label>
+      </div>
+      <div className="report-tabs" role="tablist">
+        {tabs.map(([id, label]) => (
+          <button key={id} role="tab" aria-selected={tab === id}
+                  className={tab === id ? "primary" : ""}
+                  onClick={() => setTab(id)}>{label}</button>))}
+      </div>
+      {body}
+    </section>
+  );
+}
+
 function Dashboard({ go }) {
   const [data, setData] = useState(dashCache);
   const [error, setError] = useState("");
@@ -846,6 +1260,15 @@ function Dashboard({ go }) {
           </button>
         ))}
       </div>
+      <section className="module-group">
+        <h2><span className="group-ic">📊</span>التقارير والتتبع</h2>
+        <div className="modules">
+          <button className="card module" onClick={() => go("reports")}>
+            <span className="module-ic">📊</span>
+            <span>كشف حساب وميزان مراجعة وأستاذ عام وتتبع القيود</span>
+          </button>
+        </div>
+      </section>
       {GROUPS.map(([group, items]) => (
         <section key={group} className="module-group">
           <h2><span className="group-ic">{GROUP_ICONS[group] || "✚"}</span>{group}</h2>
@@ -870,7 +1293,7 @@ function Dashboard({ go }) {
 export default function App() {
   const initialPage = () => {
     const hash = window.location.hash.replace(/^#\/?/, "");
-    return hash === "dashboard" || ENTITIES[hash] ? hash : "dashboard";
+    return hash === "dashboard" || hash === "reports" || ENTITIES[hash] ? hash : "dashboard";
   };
   const [page, setPage] = useState(initialPage);
   const historyDepth = useRef(0);
@@ -892,12 +1315,36 @@ export default function App() {
     if (historyDepth.current > 0) { window.history.back(); return; }
     if (page !== "dashboard") goPage("dashboard");
   };
+  const [trace, setTrace] = useState(null);
+  const [entityFocus, setEntityFocus] = useState({ term: "", nonce: 0, prefill: null });
+  const goEntity = (endpoint, term) => {
+    setEntityFocus({ term: term || "", nonce: Date.now(), prefill: null });
+    goPage(endpoint);
+  };
+  const goCreate = (endpoint, prefill) => {
+    setEntityFocus({ term: "", nonce: Date.now(), prefill });
+    goPage(endpoint);
+  };
+  const onTrace = (endpoint, row) => {
+    if (endpoint === "source") {
+      const src = sourceEndpointOf(row);
+      if (src) goEntity(src.endpoint, String(src.id));
+      return;
+    }
+    if (endpoint === "journal-entries")
+      setTrace({ tab: "journal", entryId: row.id, nonce: Date.now() });
+    else if (endpoint === "chart-accounts")
+      setTrace({ tab: "statement", accountId: row.id, nonce: Date.now() });
+    else
+      setTrace({ tab: "trace", sourceEndpoint: endpoint, sourceId: row.id, nonce: Date.now() });
+    goPage("reports");
+  };
   useEffect(() => {
     window.history.replaceState({ mcPage: page, mcDepth: 0 }, "", `#${page}`);
     const onPopState = (event) => {
       const target = event.state?.mcPage;
       historyDepth.current = Number(event.state?.mcDepth) || 0;
-      showPage(target === "dashboard" || ENTITIES[target] ? target : "dashboard");
+      showPage(target === "dashboard" || target === "reports" || ENTITIES[target] ? target : "dashboard");
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -923,6 +1370,10 @@ export default function App() {
         <button className={page === "dashboard" ? "nav active" : "nav"}
                 onClick={() => goPage("dashboard")}>
           <span className="nav-ic">🏠</span>لوحة التحكم
+        </button>
+        <button className={page === "reports" ? "nav active" : "nav"}
+                onClick={() => goPage("reports")}>
+          <span className="nav-ic">📊</span>التقارير المحاسبية والتتبع
         </button>
         {GROUPS.map(([group, items]) => { const open=openGroups.has(group); return (
           <div key={group} className={open ? "nav-group open" : "nav-group"}>
@@ -954,10 +1405,14 @@ export default function App() {
             {dark ? "☀️ نهاري" : "🌙 ليلي"}
           </button>
         </header>
-        <div key={page} className="page-enter">
+        <div key={`${page}-${entityFocus.nonce}-${trace?.nonce || 0}`} className="page-enter">
           {page === "dashboard"
             ? <Dashboard go={goPage} />
-            : <EntityPage entity={ENTITIES[page]} notify={notify} onBack={goBack} />}
+            : page === "reports"
+              ? <ReportsPage go={goCreate} goEntity={goEntity} trace={trace} onBack={goBack} />
+              : <EntityPage entity={ENTITIES[page]} notify={notify} onBack={goBack}
+                            onTrace={onTrace} initialSearch={entityFocus.term}
+                            prefill={entityFocus.prefill} />}
         </div>
       </main>
       {toast && <div className="toast">{toast}</div>}

@@ -436,9 +436,9 @@ header{justify-content:flex-start}
 }
 
 /* Keyboard-friendly modal: dvh height, internal scroll, sticky footer */
-.overlay{height:100svh;height:100dvh;max-height:100dvh}
+.overlay{height:100svh;height:var(--app-height,100dvh);max-height:var(--app-height,100dvh)}
 .modal{display:flex;flex-direction:column;overflow:hidden!important;
-  max-height:calc(100dvh - 24px)!important;padding:0!important}
+  max-height:calc(var(--app-height,100dvh) - 24px)!important;padding:0!important}
 .modal-head{flex:0 0 auto;margin:0;padding:16px 18px 10px}
 .modal .form-grid{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
   -webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;
@@ -450,10 +450,26 @@ header{justify-content:flex-start}
 .modal-actions .primary{flex:1}
 @media(max-width:600px){
   .overlay{padding:8px!important}
-  .modal{max-height:calc(100dvh - 16px)!important;border-radius:18px}
+  .modal{max-height:calc(var(--app-height,100dvh) - 16px)!important;border-radius:18px}
   .modal-head{padding:13px 14px 8px}
   .modal .form-grid{padding:2px 14px 14px;gap:8px}
   .modal .field input,.modal .field select{min-height:40px;height:40px}
   .modal-actions{padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px))}
   .modal-actions button,.modal-actions .back-btn{min-height:44px}
 }
+
+/* Accounting reports & traceability */
+.report-filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end;margin-bottom:14px}
+.report-filters.card{padding:16px}
+.report-filters .field{min-width:min(200px,100%);flex:1}
+.report-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.report-tabs button{border-radius:999px;font-weight:800;padding:10px 18px}
+.link-btn{border:0;background:transparent;color:var(--teal,#0e7c86);font-weight:800;
+  padding:2px 4px;text-align:start;cursor:pointer}
+.link-btn:hover{text-decoration:underline}
+td.num,th.num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+.totals-row td{font-weight:900;border-top:2px solid var(--border)}
+.gl-parent td{font-weight:800;background:var(--surface-muted,transparent)}
+.row-focus td{background:var(--amber-soft,#fff4d6)}
+@media print{aside,header,.report-tabs,.page-actions,.scrim{display:none!important}
+  main{margin:0!important;padding:0!important}.card{box-shadow:none!important}}
