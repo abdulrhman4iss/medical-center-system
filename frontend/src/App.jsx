@@ -173,6 +173,17 @@ function localPrepare(db, endpoint, row) {
     row.remaining_amount = Math.max(0, num("price") - num("paid_amount"));
   return row;
 }
+const totalsByCurrency = (balances, currencies) => {
+  const byId = new Map((currencies || []).map((c) => [c.id, c.code || c.name_ar]));
+  const out = {};
+  for (const r of balances) {
+    const code = byId.get(r.currency) || `#${r.currency}`;
+    out[code] ||= { debit: 0, credit: 0 };
+    out[code].debit += Number(r.debit || 0);
+    out[code].credit += Number(r.credit || 0);
+  }
+  return out;
+};
 function localRequest(path, options = {}) {
   const db = loadDb();
   const [pathname, query = ""] = path.split("?");
@@ -184,8 +195,7 @@ function localRequest(path, options = {}) {
       chart_accounts: db["chart-accounts"].length,
       chart_levels: Math.max(0, ...db["chart-accounts"].map((a) => a.level || 1)),
       account_balances: balances.length,
-      balances_total_debit: balances.reduce((s, r) => s + Number(r.debit || 0), 0),
-      balances_total_credit: balances.reduce((s, r) => s + Number(r.credit || 0), 0),
+      balances_by_currency: totalsByCurrency(balances, db.currencies),
       customers: db.customers.length, insurance_companies: db["insurance-companies"].length,
       patients: db.patients.length, bookings: db.bookings.length,
       doctors: db.doctors.length, medicines: db.medicines.length };
@@ -332,9 +342,9 @@ async function supabaseRequest(path, options = {}) {
   const parts = pathname.split("/").filter(Boolean);
   const method = options.method || "GET";
   if (parts[0] === "dashboard") {
-    const [chart, balances, customers, insurance, patients, bookings, doctors, medicines] =
+    const [chart, balances, currencies, customers, insurance, patients, bookings, doctors, medicines] =
       await Promise.all([
-        sbCount("chart-accounts"), sbRows("account-balances"),
+        sbCount("chart-accounts"), sbRows("account-balances"), sbRows("currencies"),
         sbCount("customers"), sbCount("insurance-companies"),
         sbCount("patients"), sbCount("bookings"), sbCount("doctors"),
         sbCount("medicines")]);
@@ -343,8 +353,7 @@ async function supabaseRequest(path, options = {}) {
     return {
       chart_accounts: chart, chart_levels: top?.[0]?.level || 0,
       account_balances: balances.length,
-      balances_total_debit: balances.reduce((s, r) => s + Number(r.debit || 0), 0),
-      balances_total_credit: balances.reduce((s, r) => s + Number(r.credit || 0), 0),
+      balances_by_currency: totalsByCurrency(balances, currencies),
       customers, insurance_companies: insurance, patients, bookings,
       doctors, medicines };
   }
@@ -453,7 +462,8 @@ function prefetchIdle(){
 function useOptions(endpoint) {
   const [options, setOptions] = useState(() => optionsCache.get(endpoint) || []);
   useEffect(() => {
-    if (!endpoint || optionsCache.has(endpoint)) return;
+    if (!endpoint) return;
+    if (optionsCache.has(endpoint)) { setOptions(optionsCache.get(endpoint)); return; }
     if (!optionsInflight.has(endpoint)) {
       optionsInflight.set(endpoint, request(`/${endpoint}/?page_size=500`)
         .then((data) => { const rows = listOf(data); optionsCache.set(endpoint, rows); return rows; })
@@ -471,7 +481,7 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing })
   const [name, label, type, extra] = field;
   let options = useOptions(type === "relation" ? extra : null);
   if (extra === "chart-accounts") options = sortChart(options);
-  if (endpoint === "account-balances" && name === "account")
+  if ((endpoint === "account-balances" || endpoint === "journal-lines") && name === "account")
     options = options.filter((o) => Number(o.level) === 6);
   if (endpoint === "chart-accounts" && name === "parent")
     options = options.filter((o) => Number(o.level) < 6 && o.id !== editing?.id &&
@@ -611,6 +621,15 @@ function EntityPage({ entity, notify }) {
       const account = chart.find((r) => r.id === Number(body.account));
       if (!account || Number(account.level) !== 6) {
         setError("الأرصدة تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)"); return; }
+      const debit = Number(body.debit || 0), credit = Number(body.credit || 0);
+      if ((debit > 0) === (credit > 0)) {
+        setError("اكتب المبلغ في «مدين» أو «دائن» فقط، ولا تتركهما صفرًا معًا"); return; }
+    }
+    if (entity.endpoint === "journal-lines") {
+      const chart = await relRows("chart-accounts");
+      const account = chart.find((r) => r.id === Number(body.account));
+      if (!account || Number(account.level) !== 6) {
+        setError("سطور القيود تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)"); return; }
     }
     if (!editing.id) {
       if (entity.endpoint === "chart-accounts") {
@@ -829,8 +848,9 @@ function Dashboard({ go }) {
         </section>))}
       <div className="card balance-summary">
         <h2>ملخص أرصدة الأستاذ العام</h2>
-        <p>إجمالي المدين: <b>{data?.balances_total_debit ?? "…"}</b></p>
-        <p>إجمالي الدائن: <b>{data?.balances_total_credit ?? "…"}</b></p>
+        {Object.entries(data?.balances_by_currency || {}).map(([code, t]) => (
+          <p key={code}>{code} — مدين: <b>{t.debit.toLocaleString("en-US")}</b> • دائن: <b>{t.credit.toLocaleString("en-US")}</b></p>))}
+        {!data?.balances_by_currency && <p>…</p>}
         <p>مستويات الدليل المحاسبي: <b>{data?.chart_levels ?? "…"}</b></p>
       </div>
     </section>

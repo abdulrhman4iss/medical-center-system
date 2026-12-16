@@ -1348,7 +1348,8 @@ insert into public.chart_accounts (code, name, parent, level, nature) values ('2
 -- Move earlier sample balances from level-5 parents to their level-6 leaves.
 update public.account_balances b set account = leaf.id
 from public.chart_accounts old_account
-join public.chart_accounts leaf on leaf.parent = old_account.id and leaf.level = 6
+join public.chart_accounts leaf
+  on leaf.code = old_account.code || '001' and leaf.level = 6
 where b.account = old_account.id and b.note like 'رصيد افتتاحي نموذجي%'
   and old_account.code in ('1210101', '2110101')
   and not exists (select 1 from public.account_balances x
