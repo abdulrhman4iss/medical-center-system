@@ -345,3 +345,13 @@ html,body{overflow-x:clip!important;width:100%}
  .modal{width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important;max-height:calc(100dvh - 16px)!important;padding:20px 16px!important;border-radius:20px}
  .modal .form-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Compact modal correction */
+.overlay{padding:16px!important}
+.modal{width:min(640px,calc(100vw - 32px))!important;max-width:calc(100vw - 32px)!important;padding:24px!important}
+.modal .form-grid{grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:14px}
+@media(max-width:600px){
+ .overlay{padding:12px!important}
+ .modal{width:calc(100vw - 24px)!important;max-width:calc(100vw - 24px)!important;max-height:calc(100dvh - 24px)!important;padding:20px 16px!important}
+ .modal .form-grid{grid-template-columns:minmax(0,1fr)}
+}
