@@ -772,3 +772,43 @@ td.num,th.num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowra
   .report-actions{display:none!important}
   .report-kpi::after{content:none!important}
 }
+
+/* ===== Reports tables: swipe horizontally on mobile =====
+   Root cause of the cut-off screenshot: .report-body .card{overflow:hidden}
+   (higher specificity) clipped .table-wrap, so the table could not scroll.
+   The scroll container must win, with touch panning and a sticky first column. */
+.reports-page,.report-body{min-width:0;max-width:100%}
+.reports-page .table-wrap{
+  display:block;width:100%;max-width:100%;min-width:0;
+  overflow-x:auto!important;overflow-y:hidden;
+  -webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;
+  touch-action:pan-x pan-y;scrollbar-width:thin;
+  scrollbar-color:var(--teal,#0e7c86) transparent;
+  cursor:grab}
+.reports-page .table-wrap:active{cursor:grabbing}
+.reports-page .table-wrap::-webkit-scrollbar{height:6px}
+.reports-page .table-wrap::-webkit-scrollbar-thumb{
+  background:var(--teal,#0e7c86);border-radius:999px}
+.reports-page .table-wrap::-webkit-scrollbar-track{background:transparent}
+.reports-page .table-wrap>table{min-width:680px;width:max-content;max-width:none}
+/* Sticky first column (rightmost in RTL) stays visible while swiping */
+.reports-page .table-wrap th:first-child,
+.reports-page .table-wrap td:first-child:not([colspan]){
+  position:sticky;inset-inline-start:0;z-index:2;
+  box-shadow:-8px 0 12px -8px rgba(10,31,48,.35)}
+.reports-page .table-wrap thead th:first-child{z-index:3;
+  background:linear-gradient(90deg,#102a3d,#10455a)}
+.reports-page .table-wrap tbody td:first-child:not([colspan]){background:var(--surface)}
+.reports-page .table-wrap tbody tr:nth-child(even) td:first-child:not([colspan]){
+  background:var(--surface-2)}
+.reports-page .table-wrap tbody tr:hover td:first-child:not([colspan]){
+  background:var(--accent-soft)}
+.reports-page .table-wrap .gl-parent td:first-child:not([colspan]),
+.reports-page .table-wrap .totals-row td:first-child:not([colspan]){
+  background:var(--accent-soft-2)}
+@media print{
+  .reports-page .table-wrap{overflow:visible!important;cursor:default}
+  .reports-page .table-wrap>table{min-width:0!important;width:100%}
+  .reports-page .table-wrap th:first-child,
+  .reports-page .table-wrap td:first-child{position:static;box-shadow:none}
+}
