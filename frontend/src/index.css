@@ -949,3 +949,17 @@ aside{will-change:transform}
   .invoice-line .line-remove{grid-area:auto}
   .report-kpi strong,.patient-total strong,.invoice-dept strong{overflow-wrap:anywhere}
 }
+
+/* Journal-lines mobile cards: long account names/notes must wrap inside
+   the card instead of forcing the grid wider than the phone (RTL overflow
+   pushed the cards off the left edge). */
+@media(max-width:760px){
+  .reports-page .balance-summary{padding:16px 14px;min-width:0;max-width:100%}
+  .reports-page .balance-summary h2{overflow-wrap:anywhere}
+  .reports-page .table-wrap{min-width:0;max-width:100%}
+  .reports-page .table-wrap tbody{grid-template-columns:minmax(0,1fr)}
+  .reports-page .table-wrap tbody tr{min-width:0;max-width:100%;overflow:hidden}
+  .reports-page .table-wrap td{min-width:0;white-space:normal;overflow-wrap:anywhere;word-break:break-word}
+  .reports-page .table-wrap td .link-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:start}
+  .reports-page .table-wrap td::before{flex:0 1 auto;min-width:0}
+}
