@@ -369,3 +369,30 @@ html,body{overflow-x:clip!important;width:100%}
   }
   body:has(.menu-open){overflow:hidden}
 }
+
+/* Visible back navigation: header, entity pages, and add/edit modal */
+.back-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:0 0 auto;
+  min-height:42px;padding:8px 16px;border-radius:999px;font-weight:800;color:var(--accent-strong);
+  background:var(--accent-soft);border:1px solid var(--border-strong);white-space:nowrap}
+.back-btn:hover{background:var(--accent-soft-2);border-color:var(--accent)}
+.back-btn span{font-size:19px;line-height:1;transition:transform .18s var(--ease)}
+.back-btn:hover span{transform:translateX(3px)}
+.header-back{box-shadow:var(--shadow)}
+.page-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:18px}
+.modal-head h2{margin:4px 0 0;min-width:0;overflow-wrap:anywhere}
+.modal-actions .back-btn{min-height:46px}
+@media(max-width:900px){
+  .page-actions{width:100%}
+  .page-actions .primary{flex:1;width:auto}
+  .header-back{padding-inline:13px}
+}
+@media(max-width:430px){
+  header{gap:7px;padding-inline:8px}
+  .header-back{padding-inline:11px;min-height:40px}
+  .burger{width:40px;min-height:40px}
+  .theme-btn{padding-inline:9px;min-height:40px}
+  .modal-head{align-items:center}
+  .modal-head .back-btn{padding-inline:12px}
+}
+@media(prefers-reduced-motion:reduce){.back-btn span{transition:none}}

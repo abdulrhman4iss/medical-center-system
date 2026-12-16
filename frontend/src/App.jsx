@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ENTITIES, GROUPS } from "./entities.js";
 import { CHART_SEED } from "./seedData.js";
@@ -557,7 +557,7 @@ const REQUIRED = {
   medicines:["name_ar"],"pharmacy-invoices":["invoice_date"],
   "pharmacy-invoice-items":["invoice","medicine"],
 };
-function EntityPage({ entity, notify }) {
+function EntityPage({ entity, notify, onBack }) {
   const [allRows, setAllRows] = useState(() => pageCache.get(entity.endpoint) || []);
   const [loading, setLoading] = useState(() => !pageCache.has(entity.endpoint));
   const [search, setSearch] = useState("");
@@ -738,9 +738,14 @@ function EntityPage({ entity, notify }) {
           <span className="page-ic" aria-hidden="true">{iconOf(entity.endpoint)}</span>
           <div><h1>{entity.title}</h1><p>{rows.length} سجل</p></div>
         </div>
-        <button className="primary" onClick={() => openForm(null)}>
-          {entity.endpoint === "account-balances" ? "＋ إضافة رصيد" : "＋ إضافة"}
-        </button>
+        <div className="page-actions">
+          <button type="button" className="back-btn" onClick={onBack} aria-label="رجوع للشاشة السابقة">
+            <span aria-hidden="true">→</span> رجوع
+          </button>
+          <button className="primary" onClick={() => openForm(null)}>
+            {entity.endpoint === "account-balances" ? "＋ إضافة رصيد" : "＋ إضافة"}
+          </button>
+        </div>
       </div>
       {entity.endpoint === "account-balances" && (
         <div className="page-help">من هنا تدخل أرصدة الحسابات: اضغط «إضافة رصيد»، ثم اختر حسابًا من المستوى السادس فقط والسنة المالية 2026 والعملة (YER / SAR / USD)، واكتب المبلغ في «مدين» أو «دائن» فقط، ثم احفظ. الأرصدة النموذجية الموجودة قابلة للتعديل والحذف.</div>)}
@@ -785,7 +790,12 @@ function EntityPage({ entity, notify }) {
       {editing && createPortal(
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
           <form className="modal card" onSubmit={save}>
-            <h2>{iconOf(entity.endpoint)} {editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
+            <div className="modal-head">
+              <h2>{iconOf(entity.endpoint)} {editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
+              <button type="button" className="back-btn" onClick={() => setEditing(null)} aria-label="رجوع لقائمة السجلات">
+                <span aria-hidden="true">→</span> رجوع
+              </button>
+            </div>
             <div className="form-grid">
               {entity.fields.map((field) => (
                 <Field key={field[0]} field={field} value={form[field[0]]}
@@ -794,7 +804,7 @@ function EntityPage({ entity, notify }) {
             </div>
             <div className="modal-actions">
               <button type="submit" className="primary">حفظ</button>
-              <button type="button" onClick={() => setEditing(null)}>إلغاء</button>
+              <button type="button" className="back-btn" onClick={() => setEditing(null)}><span aria-hidden="true">→</span> رجوع</button>
             </div>
           </form>
         </div>, document.querySelector(".layout") || document.body)}
@@ -858,14 +868,42 @@ function Dashboard({ go }) {
 }
 
 export default function App() {
-  const [page, setPage] = useState("dashboard");
+  const initialPage = () => {
+    const hash = window.location.hash.replace(/^#\/?/, "");
+    return hash === "dashboard" || ENTITIES[hash] ? hash : "dashboard";
+  };
+  const [page, setPage] = useState(initialPage);
+  const historyDepth = useRef(0);
   const [dark, setDark] = useState(() => localStorage.getItem("mc-theme")==="dark");
   const [menu, setMenu] = useState(false);
   const [openGroups, setOpenGroups] = useState(() => new Set(GROUPS[0] ? [GROUPS[0][0]] : []));
   const toggleGroup=(group)=>setOpenGroups(prev=>{const next=new Set(prev);next.has(group)?next.delete(group):next.add(group);return next;});
-  const goPage=(x)=>{setPage(x);setMenu(false);
+  const showPage=(x)=>{setPage(x);setMenu(false);
     const owner=GROUPS.find(([,items])=>items.some(([endpoint])=>endpoint===x));
     if(owner) setOpenGroups(prev=>new Set(prev).add(owner[0]));};
+  const goPage=(x)=>{
+    if (x === page) { setMenu(false); return; }
+    historyDepth.current += 1;
+    window.history.pushState({ mcPage: x, mcDepth: historyDepth.current }, "", `#${x}`);
+    showPage(x);
+  };
+  const goBack=()=>{
+    if (menu) { setMenu(false); return; }
+    if (historyDepth.current > 0) { window.history.back(); return; }
+    if (page !== "dashboard") goPage("dashboard");
+  };
+  useEffect(() => {
+    window.history.replaceState({ mcPage: page, mcDepth: 0 }, "", `#${page}`);
+    const onPopState = (event) => {
+      const target = event.state?.mcPage;
+      historyDepth.current = Number(event.state?.mcDepth) || 0;
+      showPage(target === "dashboard" || ENTITIES[target] ? target : "dashboard");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // Run once: seed the current entry, then browser Back drives page state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [toast, setToast] = useState("");
   const notify = (message) => {
     setToast(message);
@@ -909,6 +947,10 @@ export default function App() {
       </aside>
       <main>
         <header>
+          <button type="button" className="back-btn header-back" onClick={goBack}
+                  aria-label="رجوع للشاشة السابقة" title="رجوع">
+            <span aria-hidden="true">→</span> رجوع
+          </button>
           <button className="burger" aria-label="القائمة" onClick={() => setMenu(!menu)}>☰</button>
           <span className="crumbs">المحاسبة • العيادة • الأشعة • المختبر • الصيدلية • الاستقبال</span>
           <button className="theme-btn" onClick={() => { const v=!dark; setDark(v); localStorage.setItem("mc-theme", v?"dark":"light"); }}>
@@ -918,7 +960,7 @@ export default function App() {
         <div key={page} className="page-enter">
           {page === "dashboard"
             ? <Dashboard go={goPage} />
-            : <EntityPage entity={ENTITIES[page]} notify={notify} />}
+            : <EntityPage entity={ENTITIES[page]} notify={notify} onBack={goBack} />}
         </div>
       </main>
       {toast && <div className="toast">{toast}</div>}
