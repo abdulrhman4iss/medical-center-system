@@ -1,4 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { ENTITIES, GROUPS } from "./entities.js";
 import { CHART_SEED } from "./seedData.js";
 
@@ -781,7 +782,7 @@ function EntityPage({ entity, notify }) {
         <button className="primary" onClick={() => setVisible((v) => v + 200)}>
           عرض المزيد ({rows.length - visible} متبقي)
         </button>)}
-      {editing && (
+      {editing && createPortal(
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
           <form className="modal card" onSubmit={save}>
             <h2>{iconOf(entity.endpoint)} {editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
@@ -796,8 +797,7 @@ function EntityPage({ entity, notify }) {
               <button type="button" onClick={() => setEditing(null)}>إلغاء</button>
             </div>
           </form>
-        </div>
-      )}
+        </div>, document.querySelector(".layout") || document.body)}
     </section>
   );
 }
