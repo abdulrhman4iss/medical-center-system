@@ -110,8 +110,8 @@ class AccountBalance(TimeStamped):
     def clean(self):
         if self.account_id and self.account.level != 6:
             raise ValidationError("الأرصدة تُدخل فقط على حسابات المستوى السادس (الحسابات الفرعية الأخيرة)")
-        if self.debit and self.credit:
-            raise ValidationError("لا يجوز إدخال رصيد مدين ودائن معًا للحساب نفسه.")
+        if bool(self.debit) == bool(self.credit):
+            raise ValidationError("اكتب الرصيد مدينًا أو دائنًا فقط، ولا تتركهما صفرًا معًا.")
 
     def __str__(self):
         return f"{self.account} / {self.currency.code}"
@@ -150,7 +150,7 @@ class JournalEntry(Coded):
 
     @property
     def is_balanced(self):
-        return self.total_debit == self.total_credit
+        return self.total_debit > 0 and self.total_debit == self.total_credit
 
     def __str__(self):
         return f"{self.code} - {self.entry_date}"
@@ -170,8 +170,10 @@ class JournalLine(TimeStamped):
         verbose_name_plural = "سطور القيود"
 
     def clean(self):
-        if self.debit and self.credit:
-            raise ValidationError("السطر إما مدين أو دائن، لا يجوز الاثنان معًا.")
+        if self.account_id and self.account.level != 6:
+            raise ValidationError("سطور القيود تُدخل فقط على حسابات المستوى السادس.")
+        if bool(self.debit) == bool(self.credit):
+            raise ValidationError("السطر إما مدين أو دائن فقط، ولا يتركان صفرًا معًا.")
 
     def __str__(self):
         return f"{self.entry.code} / {self.account}"

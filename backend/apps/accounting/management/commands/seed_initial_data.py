@@ -34,8 +34,8 @@ class Command(BaseCommand):
             code="2026", defaults={"name": "2026",
                                    "start_date": date(2026, 1, 1),
                                    "end_date": date(2026, 12, 31)})
-        cash = ChartAccount.objects.filter(code="1210101").first()
-        bank = ChartAccount.objects.filter(code="122").first()
+        cash = ChartAccount.objects.filter(code="1210101001").first() or ChartAccount.objects.filter(code="1210101").first()
+        bank = ChartAccount.objects.filter(code="1220101001").first() or ChartAccount.objects.filter(code="122").first()
         for code, name, method_type, account in [
                 ("1", "صندوق", "صندوق", cash),
                 ("2", "جوالي", "محفظة", None),

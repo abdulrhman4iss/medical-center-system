@@ -2,7 +2,7 @@
 -- Project ref: ajusuqkikkqgczqqjepn
 -- Project URL: https://ajusuqkikkqgczqqjepn.supabase.co
 -- Generated from the Django models in backend/apps/*/models.py.
--- 39 entities; table names are the API endpoints with '-' replaced by '_'
+-- 41 entities; table names are the API endpoints with '-' replaced by '_'
 -- (for example chart-accounts -> chart_accounts). Column names match the
 -- Django model / API / frontend field names exactly (FK columns keep the
 -- field name, e.g. parent, account, "user", "group").
@@ -895,6 +895,14 @@ alter table public.pharmacy_invoices add column if not exists payment_method big
 alter table public.pharmacy_invoices add column if not exists paid_amount numeric(18,2) default 0 not null;
 alter table public.pharmacy_invoices add column if not exists status varchar(20) default 'مصروفة' not null;
 alter table public.pharmacy_invoices add column if not exists notes text default '' not null;
+alter table public.bookings drop constraint if exists bookings_check_1;
+alter table public.bookings add constraint bookings_check_1 check (payment_type in ('نقدًا', 'آجل', 'تأمين', 'محفظة'));
+drop trigger if exists journal_lines_validate_level6 on public.journal_lines;
+create trigger journal_lines_validate_level6 before insert or update on public.journal_lines for each row execute function public.validate_balance_level6();
+drop trigger if exists booking_items_set_updated_at on public.booking_items;
+create trigger booking_items_set_updated_at before update on public.booking_items for each row execute function public.set_updated_at();
+drop trigger if exists radiology_request_items_set_updated_at on public.radiology_request_items;
+create trigger radiology_request_items_set_updated_at before update on public.radiology_request_items for each row execute function public.set_updated_at();
 create index if not exists journal_entries_source_idx on public.journal_entries (source_type, source_id);
 create index if not exists journal_lines_entry_idx on public.journal_lines (entry);
 create index if not exists journal_lines_account_idx on public.journal_lines (account);
@@ -1104,24 +1112,24 @@ drop trigger if exists purchase_invoices_set_net on public.purchase_invoices;
 create trigger purchase_invoices_set_net before insert or update on public.purchase_invoices for each row execute function public.set_net_amount();
 drop trigger if exists radiology_requests_set_remaining on public.radiology_requests;
 create trigger radiology_requests_set_remaining before insert or update on public.radiology_requests for each row execute function public.set_radiology_remaining();
-drop trigger if exists items_set_auto_numbers on public.items;
-create trigger items_set_auto_numbers before insert or update on public.items for each row execute function public.set_auto_numbers();
-drop trigger if exists lab_tests_set_auto_numbers on public.lab_tests;
-create trigger lab_tests_set_auto_numbers before insert or update on public.lab_tests for each row execute function public.set_auto_numbers();
-drop trigger if exists medicines_set_auto_numbers on public.medicines;
-create trigger medicines_set_auto_numbers before insert or update on public.medicines for each row execute function public.set_auto_numbers();
-drop trigger if exists lab_request_items_set_auto_numbers on public.lab_request_items;
-create trigger lab_request_items_set_auto_numbers before insert or update on public.lab_request_items for each row execute function public.set_auto_numbers();
-drop trigger if exists pharmacy_invoice_items_set_auto_numbers on public.pharmacy_invoice_items;
-create trigger pharmacy_invoice_items_set_auto_numbers before insert or update on public.pharmacy_invoice_items for each row execute function public.set_auto_numbers();
-drop trigger if exists purchase_invoices_set_auto_numbers on public.purchase_invoices;
-create trigger purchase_invoices_set_auto_numbers before insert or update on public.purchase_invoices for each row execute function public.set_auto_numbers();
-drop trigger if exists journal_entries_set_auto_numbers on public.journal_entries;
-create trigger journal_entries_set_auto_numbers before insert or update on public.journal_entries for each row execute function public.set_auto_numbers();
-drop trigger if exists permissions_set_auto_numbers on public.permissions;
-create trigger permissions_set_auto_numbers before insert or update on public.permissions for each row execute function public.set_auto_numbers();
-drop trigger if exists bookings_set_auto_numbers on public.bookings;
-create trigger bookings_set_auto_numbers before insert or update on public.bookings for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_items_set_auto_numbers on public.items;
+create trigger zz_items_set_auto_numbers before insert or update on public.items for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_lab_tests_set_auto_numbers on public.lab_tests;
+create trigger zz_lab_tests_set_auto_numbers before insert or update on public.lab_tests for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_medicines_set_auto_numbers on public.medicines;
+create trigger zz_medicines_set_auto_numbers before insert or update on public.medicines for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_lab_request_items_set_auto_numbers on public.lab_request_items;
+create trigger zz_lab_request_items_set_auto_numbers before insert or update on public.lab_request_items for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_pharmacy_invoice_items_set_auto_numbers on public.pharmacy_invoice_items;
+create trigger zz_pharmacy_invoice_items_set_auto_numbers before insert or update on public.pharmacy_invoice_items for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_purchase_invoices_set_auto_numbers on public.purchase_invoices;
+create trigger zz_purchase_invoices_set_auto_numbers before insert or update on public.purchase_invoices for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_journal_entries_set_auto_numbers on public.journal_entries;
+create trigger zz_journal_entries_set_auto_numbers before insert or update on public.journal_entries for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_permissions_set_auto_numbers on public.permissions;
+create trigger zz_permissions_set_auto_numbers before insert or update on public.permissions for each row execute function public.set_auto_numbers();
+drop trigger if exists zz_bookings_set_auto_numbers on public.bookings;
+create trigger zz_bookings_set_auto_numbers before insert or update on public.bookings for each row execute function public.set_auto_numbers();
 drop trigger if exists account_balances_validate_level6 on public.account_balances;
 create trigger account_balances_validate_level6 before insert or update on public.account_balances for each row execute function public.validate_balance_level6();
 

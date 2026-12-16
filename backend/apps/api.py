@@ -164,9 +164,14 @@ def make_viewset(model):
 def dashboard(request):
     data = {endpoint.replace("-", "_"): model.objects.count()
             for endpoint, model in ENTITIES}
-    balances = acc.AccountBalance.objects.all()
-    data["balances_total_debit"] = str(sum(b.debit for b in balances))
-    data["balances_total_credit"] = str(sum(b.credit for b in balances))
+    balances = acc.AccountBalance.objects.select_related("currency").all()
+    by_cur = {}
+    for b in balances:
+        cur = by_cur.setdefault(b.currency.code, {"debit": 0, "credit": 0})
+        cur["debit"] += float(b.debit); cur["credit"] += float(b.credit)
+    data["balances_by_currency"] = by_cur
+    data["account_balances"] = balances.count()
+    data["chart_accounts"] = acc.ChartAccount.objects.count()
     data["chart_levels"] = (acc.ChartAccount.objects
                             .order_by("-level")
                             .values_list("level", flat=True).first() or 0)

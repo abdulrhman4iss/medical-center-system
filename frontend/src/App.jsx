@@ -541,10 +541,10 @@ const SOURCE_TYPES = { "حجز واستقبال": "bookings", "فاتورة شر
 const SOURCE_ENDPOINTS = [...new Set(Object.values(SOURCE_TYPES))];
 const sourceEndpointOf = (entry) => {
   if (!entry) return null;
-  const m = String(entry.description || "").match(/\[مصدر\s+([a-z-]+)#(\d+)\]/);
-  if (m) return { endpoint: m[1], id: Number(m[2]) };
   const ep = SOURCE_TYPES[entry.source_type];
-  return ep && Number(entry.source_id) > 0 ? { endpoint: ep, id: Number(entry.source_id) } : null;
+  if (ep && Number(entry.source_id) > 0) return { endpoint: ep, id: Number(entry.source_id) };
+  const m = String(entry.description || "").match(/\[مصدر\s+([a-z-]+)#(\d+)\]/);
+  return m && SOURCE_ENDPOINTS.includes(m[1]) ? { endpoint: m[1], id: Number(m[2]) } : null;
 };
 const cleanDesc = (entry) => String(entry?.description || "")
   .replace(/\s*\[مصدر\s+[a-z-]+#\d+\]/g, "").trim();
@@ -1038,7 +1038,12 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     }
     const body = { ...form };
     for (const [name, , type] of entity.fields) {
-      if (body[name] === "") body[name] = type === "number" ? "0" : null;
+      if (body[name] === "") {
+        if (type === "number") body[name] = "0";
+        else if (type === "select") delete body[name];
+        else if (["text", "textarea"].includes(type)) body[name] = "";
+        else body[name] = null;
+      }
       if (name === "password" && !body[name]) delete body[name];
     }
     // Auto codes/numbers: generated here (and again by DB/Django), never typed.
@@ -1120,9 +1125,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     }
     if (entity.endpoint === "journal-entries") {
       const ep = SOURCE_TYPES[body.source_type];
-      if (ep && Number(body.source_id) > 0 &&
-          !String(body.description || "").includes(`[مصدر ${ep}#${body.source_id}]`))
-        body.description = `${body.description || ""} [مصدر ${ep}#${body.source_id}]`.trim();
+      body.description = String(body.description || "")
+        .replace(/\s*\[مصدر\s+[a-z-]+#\d+\]/g, "").trim();
+      if (ep && Number(body.source_id) > 0)
+        body.description = `${body.description} [مصدر ${ep}#${body.source_id}]`.trim();
     }
     if (entity.endpoint === "chart-accounts" && editing.id &&
         Number(body.parent || 0) !== Number(editing.parent || 0)) {
@@ -1466,12 +1472,16 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       "medicines", "pharmacy-invoice-items",
       "radiology-services", "radiology-results",
       "suppliers", "items", "purchase-invoice-items"];
+    const failed = [];
     Promise.all(eps.map((ep) => request(`/${ep}/?page_size=500`)
-      .then((d) => [ep, listOf(d)]).catch(() => [ep, []])))
+      .then((d) => [ep, listOf(d)]).catch(() => { failed.push(ep); return [ep, []]; })))
       .then((pairs) => {
         const out = Object.fromEntries(pairs);
         setData(out);
+        if (failed.length) setError(`تعذر تحميل بعض بيانات التقارير (${failed.join("، ")}) — الأرقام قد تكون ناقصة، حدّث الصفحة`);
         if (!currency && out.currencies.length) setCurrency(String(out.currencies[0].id));
+        if (!fiscalYear && out["fiscal-years"]?.length)
+          setFiscalYear(String(out["fiscal-years"][out["fiscal-years"].length - 1].id));
       })
       .catch((e) => setError(e.message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1492,7 +1502,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     if (!data) return null;
     const accounts = sortChart(data["chart-accounts"]);
     const byId = new Map(accounts.map((a) => [a.id, a]));
-    const entries = data["journal-entries"];
+    const entries = data["journal-entries"].filter((e) => e.is_active !== false);
     const entryById = new Map(entries.map((e) => [e.id, e]));
     const cur = currency ? Number(currency) : null;
     const inRange = (d) => (!from || (d || "") >= from) && (!to || (d || "") <= to);
@@ -1503,13 +1513,19 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     for (const b of data["account-balances"]) {
       if (cur && Number(b.currency) !== cur) continue;
       if (fiscalYear && Number(b.fiscal_year) !== Number(fiscalYear)) continue;
-      const r = per.get(b.account); if (!r) continue;
+      const r = per.get(Number(b.account)); if (!r) continue;
       r.openD += Number(b.debit || 0); r.openC += Number(b.credit || 0);
     }
-    const lines = data["journal-lines"].filter((l) => entryOk(entryById.get(l.entry)));
-    for (const l of lines) {
-      const r = per.get(l.account); if (!r) continue;
-      r.moveD += Number(l.debit || 0); r.moveC += Number(l.credit || 0);
+    const lines = data["journal-lines"].filter((l) => entryOk(entryById.get(Number(l.entry))));
+    for (const l of data["journal-lines"]) {
+      const e = entryById.get(Number(l.entry));
+      if (!e || (cur && Number(e.currency) !== cur) || (postedOnly && !e.is_posted)) continue;
+      const r = per.get(Number(l.account)); if (!r) continue;
+      if (from && (e.entry_date || "") < from) {
+        r.openD += Number(l.debit || 0); r.openC += Number(l.credit || 0);
+      } else if (inRange(e.entry_date)) {
+        r.moveD += Number(l.debit || 0); r.moveC += Number(l.credit || 0);
+      }
     }
     const finish = (r) => ({ ...r,
       net: (r.openD + r.moveD) - (r.openC + r.moveC),
@@ -1678,7 +1694,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         <thead><tr><th>القيد</th><th>التاريخ</th><th>البيان</th><th>المصدر</th>
           <th>مدين</th><th>دائن</th><th>الحالة</th><th>الأثر</th></tr></thead>
         <tbody>{rows.map((e) => { const t = entryTotals(e.id);
-          const balanced = Math.abs(t.d - t.c) < 0.005;
+          const balanced = t.d > 0 && Math.abs(t.d - t.c) < 0.005;
           return <tr key={e.id} className={entryId === e.id ? "row-focus" : ""}>
             <td><button className="link-btn" onClick={() => setEntryId(entryId === e.id ? "" : e.id)}>
               {e.code || `#${e.id}`}</button></td>
@@ -1899,11 +1915,13 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
   };
   const patientMovements = (pid) => {
     const mine = (rows, dateKey) => (rows || [])
-      .filter((r) => (!pid || Number(r.patient) === Number(pid)) && inPeriod(r[dateKey]));
+      .filter((r) => r.is_active !== false &&
+        !["ملغي", "أُلغي", "ملغاة", "مرتجعة"].includes(r.status) &&
+        (!pid || Number(r.patient) === Number(pid)) && inPeriod(r[dateKey]));
     const out = [];
     for (const r of mine(data.bookings, "booking_date")) {
       const total = Number(r.amount || 0), discount = Number(r.discount || 0);
-      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const net = Math.max(0, total - discount);
       const paid = paidOf(r, net);
       out.push({ key: `bookings-${r.id}`, kind: "booking", ep: "bookings", row: r,
         title: "حجز واستقبال", date: r.booking_date, code: r.code,
@@ -1934,7 +1952,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       const total = Number(r.total_amount ||
         its.reduce((t, i) => t + labQty(i) * labPrice(i), 0));
       const discount = Number(r.discount || 0);
-      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const net = Math.max(0, total - discount);
       const paid = paidOf(r, net);
       out.push({ key: `lab-requests-${r.id}`, kind: "lab", ep: "lab-requests", row: r,
         title: "مختبر وتحاليل", date: r.request_date, code: r.code,
@@ -1952,7 +1970,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       const total = Number(r.total_amount ||
         its.reduce((t, i) => t + Number(i.quantity || 0) * Number(i.sale_price || 0), 0));
       const discount = Number(r.discount || 0);
-      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const net = Math.max(0, total - discount);
       const paid = paidOf(r, net);
       out.push({ key: `pharmacy-invoices-${r.id}`, kind: "pharmacy", ep: "pharmacy-invoices", row: r,
         title: "صيدلية", date: r.invoice_date, code: r.code,
@@ -1970,7 +1988,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       const total = Number(r.price || 0);
       const marked = decodeLinesMarker(r.notes);
       const discount = Number(r.discount ?? 0);
-      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const net = Math.max(0, total - discount);
       const paid = paidOf(r, net);
       out.push({ key: `radiology-requests-${r.id}`, kind: "radiology", ep: "radiology-requests", row: r,
         title: "أشعة", date: r.request_date, code: r.code,
@@ -1991,16 +2009,16 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           return [{ name: nameOf("radiology-services", r.service), qty: 1,
             price: total, amount: total, note }]; })(),
         total, discount, net, paid, remaining: Math.max(0,
-          Number(r.remaining_amount ?? (net - paid))),
+          (net - paid)),
         insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, ...personOf("radiology", r) });
     }
     if (!pid) for (const r of (data["purchase-invoices"] || [])
-        .filter((x) => inPeriod(x.invoice_date))) {
+        .filter((x) => x.is_active !== false && inPeriod(x.invoice_date))) {
       const its = (data["purchase-invoice-items"] || []).filter((i) => i.invoice === r.id);
       const total = Number(r.total_amount ||
         its.reduce((t, i) => t + Number(i.quantity || 0) * Number(i.purchase_price || 0), 0));
       const discount = Number(r.discount || 0), tax = Number(r.tax || 0);
-      const net = Number(r.net_amount ?? Math.max(0, total - discount + tax));
+      const net = Math.max(0, total - discount + tax);
       const paid = paidOf(r, net);
       out.push({ key: `purchase-invoices-${r.id}`, kind: "purchase", ep: "purchase-invoices", row: r,
         title: "فاتورة شراء (مشتريات)", date: r.invoice_date, code: r.invoice_no || r.code,
@@ -2029,7 +2047,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       className={`card movement-card ${printMovement === m.key ? "print-this" : ""}`}>
       <div className="movement-head">
         <div><b>فاتورة {m.title} — {m.code || `#${m.row.id}`}</b>
-          <small>{showPerson && m.personLabel ? `${m.personLabel} • ` : ""}{m.date}
+          <small>{m.personLabel ? `${m.personLabel} • ` : ""}{m.date}
             {m.meta ? ` • ${m.meta}` : ""}
             {m.paymentType ? ` • الدفع: ${m.paymentType}` : ""}
             {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}
@@ -2133,7 +2151,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           <div key={label} className={`card patient-total ${label === "المتبقي" && v > 0 ? "due" : ""}`}>
             <span>{label}</span><strong>{label === "عدد الفواتير" ? v : fmtMoney(v)}</strong></div>))}
       </div>
-      <div className="card table-wrap invoice-list"><table>
+      <div className="card table-wrap invoice-list no-print"><table>
         <thead><tr><th>الفاتورة</th><th>القسم</th><th>الفرد</th><th>التاريخ</th>
           <th>الصافي</th><th>المدفوع</th><th>المتبقي</th><th>الحالة</th><th>إجراء</th></tr></thead>
         <tbody>{rows.map((m) => <tr key={m.key}>
