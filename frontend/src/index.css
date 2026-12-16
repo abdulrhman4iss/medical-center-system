@@ -370,14 +370,13 @@ html,body{overflow-x:clip!important;width:100%}
   body:has(.menu-open){overflow:hidden}
 }
 
-/* Visible back navigation: header, entity pages, and add/edit modal */
+/* Back navigation: inside entity page content and add/edit modal only */
 .back-btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;flex:0 0 auto;
   min-height:42px;padding:8px 16px;border-radius:999px;font-weight:800;color:var(--accent-strong);
   background:var(--accent-soft);border:1px solid var(--border-strong);white-space:nowrap}
 .back-btn:hover{background:var(--accent-soft-2);border-color:var(--accent)}
 .back-btn span{font-size:19px;line-height:1;transition:transform .18s var(--ease)}
 .back-btn:hover span{transform:translateX(3px)}
-.header-back{box-shadow:var(--shadow)}
 .page-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .modal-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:18px}
 .modal-head h2{margin:4px 0 0;min-width:0;overflow-wrap:anywhere}
@@ -385,19 +384,17 @@ html,body{overflow-x:clip!important;width:100%}
 @media(max-width:900px){
   .page-actions{width:100%}
   .page-actions .primary{flex:1;width:auto}
-  .header-back{padding-inline:13px}
-}
+  }
 @media(max-width:430px){
   header{gap:7px;padding-inline:8px}
-  .header-back{padding-inline:11px;min-height:40px}
-  .burger{width:40px;min-height:40px}
+    .burger{width:40px;min-height:40px}
   .theme-btn{padding-inline:9px;min-height:40px}
   .modal-head{align-items:center}
   .modal-head .back-btn{padding-inline:12px}
 }
 @media(prefers-reduced-motion:reduce){.back-btn span{transition:none}}
 
-/* Menu stays in place; Back is a separate control on the opposite side */
+/* Menu stays in place; no back button in the header/menu bar */
 @media(min-width:901px){
   aside{position:fixed;inset-inline-start:0;top:0;bottom:0;height:100dvh;max-height:100dvh;width:276px}
   main{margin-inline-start:276px;width:calc(100% - 276px)}
@@ -408,15 +405,12 @@ header{justify-content:flex-start}
 .burger{flex:0 0 auto;order:0}
 .crumbs{order:1}
 .header-spacer{order:2}
-.header-back{order:3}
-.theme-btn{order:4;flex:0 0 auto}
+.theme-btn{order:3;flex:0 0 auto}
 @media(max-width:900px){
   main{margin-inline-start:0;width:100%}
   .burger{display:grid!important;place-items:center}
   header{gap:8px}
-  .header-back{margin-inline-start:auto}
-}
+  }
 @media(max-width:430px){
-  .header-back{padding-inline:10px}
-  .theme-btn{padding-inline:8px}
+    .theme-btn{padding-inline:8px}
 }
