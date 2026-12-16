@@ -42,6 +42,8 @@ class RadiologyRequest(Coded):
     wallet_account = models.ForeignKey(ChartAccount, null=True, blank=True,
                                        related_name="radiology_requests",
                                        verbose_name="حساب المحفظة", **PROTECT)
+    discount = models.DecimalField(verbose_name="الخصم", **MONEY)
+    net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
     paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
     remaining_amount = models.DecimalField(verbose_name="المتبقي", **MONEY)
     status = models.CharField(max_length=20, choices=STATUS, default="تحت الطلب",
@@ -59,11 +61,32 @@ class RadiologyRequest(Coded):
         verbose_name_plural = "طلبات الأشعة"
 
     def save(self, *args, **kwargs):
-        self.remaining_amount = max(self.price - self.paid_amount, 0)
+        self.net_amount = max(self.price - self.discount, 0)
+        self.remaining_amount = max(self.net_amount - self.paid_amount, 0)
         super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} - {self.patient.name_ar}"
+
+
+class RadiologyRequestItem(TimeStamped):
+    request = models.ForeignKey(RadiologyRequest, related_name="items",
+                                verbose_name="طلب الأشعة", **CASCADE)
+    service = models.ForeignKey(RadiologyService, related_name="request_items",
+                                verbose_name="خدمة الأشعة", **PROTECT)
+    quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
+    price = models.DecimalField(verbose_name="السعر", **MONEY)
+
+    class Meta:
+        verbose_name = "بند طلب أشعة"
+        verbose_name_plural = "بنود طلبات الأشعة"
+
+    @property
+    def line_total(self):
+        return self.quantity * self.price
+
+    def __str__(self):
+        return f"{self.request.code} / {self.service.name_ar}"
 
 
 class RadiologyResult(TimeStamped):
@@ -157,6 +180,7 @@ class LabRequestItem(TimeStamped):
     test = models.ForeignKey(LabTest, related_name="request_items",
                              verbose_name="الفحص", **PROTECT)
     barcode = models.CharField(max_length=60, blank=True, verbose_name="الباركود")
+    quantity = models.DecimalField(default=1, verbose_name="الكمية", **MONEY)
     price = models.DecimalField(verbose_name="السعر", **MONEY)
 
     class Meta:
@@ -166,6 +190,10 @@ class LabRequestItem(TimeStamped):
     def save(self, *args, **kwargs):
         self.barcode = self.test.barcode
         super().save(*args, **kwargs)
+
+    @property
+    def line_total(self):
+        return self.quantity * self.price
 
     def __str__(self):
         return f"{self.request.code} / {self.test.name_ar}"

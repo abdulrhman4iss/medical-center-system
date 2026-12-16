@@ -408,6 +408,7 @@ class PurchaseInvoice(Coded):
     discount = models.DecimalField(verbose_name="الخصم", **MONEY)
     tax = models.DecimalField(verbose_name="الضريبة", **MONEY)
     total_amount = models.DecimalField(verbose_name="الإجمالي", **MONEY)
+    net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):
@@ -418,6 +419,7 @@ class PurchaseInvoice(Coded):
         if not self.code:
             self.code = next_code(type(self), "code", "PUR")
         self.invoice_no = self.code
+        self.net_amount = max(self.total_amount - self.discount + self.tax, 0)
         super().save(*args, **kwargs)
 
     def __str__(self):

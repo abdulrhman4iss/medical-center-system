@@ -45,10 +45,12 @@ ENTITIES = [
     ("doctors", clinic.Doctor),
     ("patients", clinic.Patient),
     ("bookings", clinic.Booking),
+    ("booking-items", clinic.BookingItem),
     ("diagnoses", clinic.Diagnosis),
     ("diagnosis-services", clinic.DiagnosisService),
     ("radiology-services", svc.RadiologyService),
     ("radiology-requests", svc.RadiologyRequest),
+    ("radiology-request-items", svc.RadiologyRequestItem),
     ("radiology-results", svc.RadiologyResult),
     ("lab-groups", svc.LabGroup),
     ("lab-tests", svc.LabTest),
@@ -67,6 +69,9 @@ EXTRA_READONLY = {
     acc.PaymentMethod: ["user_number"],
     acc.PurchaseInvoiceItem: ["line_total"],
     svc.PharmacyInvoiceItem: ["line_total"],
+    clinic.BookingItem: ["line_total"],
+    svc.RadiologyRequestItem: ["line_total"],
+    svc.LabRequestItem: ["line_total"],
 }
 
 

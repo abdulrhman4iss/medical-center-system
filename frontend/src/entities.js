@@ -17,7 +17,7 @@ const credit = [n("credit_allowance_rate", "نسبة التسميح الائتم
                 n("credit_limit", "الحد الائتماني")];
 const payType = sel("payment_type", "نوع الدفع",
                     ["نقدًا", "آجل", "تأمين", "محفظة"]);
-const totals = [n("total_amount", "الإجمالي"), n("discount", "الخصم"),
+const totals = [auto("total_amount", "الإجمالي (تلقائي)"), n("discount", "الخصم"),
                 n("insurance_pay_rate", "نسبة دفع التأمين %"),
                 auto("net_amount", "الصافي (تلقائي)")];
 
@@ -113,7 +113,7 @@ export const GROUPS = [
       rel("warehouse", "المخزن", "warehouses"),
       rel("currency", "العملة", "currencies"),
       n("discount", "الخصم"), n("tax", "الضريبة"),
-      n("total_amount", "الإجمالي"), ta("notes", "ملاحظات"), active]],
+      auto("total_amount", "الإجمالي (تلقائي)"), auto("net_amount", "الصافي (تلقائي)"), ta("notes", "ملاحظات"), active]],
     ["purchase-invoice-items", "بنود فواتير الشراء", [
       rel("invoice", "الفاتورة", "purchase-invoices"),
       rel("item", "الصنف", "items"), n("quantity", "الكمية"),
@@ -165,7 +165,7 @@ export const GROUPS = [
       rel("customer", "العميل (آجل)", "customers"),
       rel("insurance_company", "شركة التأمين", "insurance-companies"),
       rel("payment_method", "طريقة الدفع", "payment-methods"),
-      auto("entry_number", "رقم الدخول اليومي (تلقائي)"), n("amount", "المبلغ"),
+      auto("entry_number", "رقم الدخول اليومي (تلقائي)"), auto("amount", "الإجمالي (تلقائي)"),
       n("discount", "الخصم"),
       n("insurance_pay_rate", "نسبة دفع التأمين %"),
       auto("net_amount", "الصافي (تلقائي)"),
@@ -173,6 +173,10 @@ export const GROUPS = [
           ["حجز", "عند الطبيب", "الصيدلية", "الأشعة", "المختبر",
            "استكمال", "ملغي"]),
       ta("initial_diagnosis", "التشخيص الأولي"), active]],
+    ["booking-items", "بنود الحجوزات", [
+      rel("booking", "الحجز", "bookings"),
+      rel("clinic", "الخدمة / العيادة", "clinics"),
+      n("quantity", "الكمية"), n("price", "السعر")]],
     ["diagnoses", "التشخيص", [
       code, rel("booking", "الحجز", "bookings"),
       rel("patient", "المريض", "patients"),
@@ -193,13 +197,18 @@ export const GROUPS = [
       rel("doctor", "الطبيب الطالب", "doctors"),
       rel("patient", "المريض", "patients"),
       rel("service", "خدمة الأشعة", "radiology-services"),
-      n("price", "السعر"), payType,
+      auto("price", "الإجمالي (تلقائي)"), payType,
       rel("wallet_account", "حساب المحفظة", "chart-accounts"),
+      n("discount", "الخصم"), auto("net_amount", "الصافي (تلقائي)"),
       n("paid_amount", "المدفوع"), auto("remaining_amount", "المتبقي (تلقائي)"),
       sel("status", "الحالة", ["تحت الطلب", "نُفّذ", "أُلغي"]),
       rel("customer", "العميل", "customers"),
       rel("insurance_company", "شركة التأمين", "insurance-companies"),
       ta("notes", "ملاحظات"), active]],
+    ["radiology-request-items", "بنود طلبات الأشعة", [
+      rel("request", "طلب الأشعة", "radiology-requests"),
+      rel("service", "خدمة الأشعة", "radiology-services"),
+      n("quantity", "الكمية"), n("price", "السعر")]],
     ["radiology-results", "نتائج الأشعة", [
       rel("request", "طلب الأشعة", "radiology-requests"),
       ta("result", "النتيجة"),
@@ -223,7 +232,7 @@ export const GROUPS = [
     ["lab-request-items", "بنود طلبات الفحص", [
       rel("request", "طلب الفحص", "lab-requests"),
       rel("test", "الفحص", "lab-tests"), auto("barcode", "الباركود (تلقائي)"),
-      n("price", "السعر")]],
+      n("quantity", "الكمية"), n("price", "السعر")]],
     ["lab-results", "نتائج الفحوصات", [
       rel("request", "طلب الفحص", "lab-requests"),
       rel("test", "الفحص", "lab-tests"), ta("result", "النتيجة"),

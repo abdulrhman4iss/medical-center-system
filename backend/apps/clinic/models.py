@@ -133,6 +133,26 @@ class Booking(Coded):
         return f"{self.code} - {self.patient.name_ar}"
 
 
+class BookingItem(TimeStamped):
+    booking = models.ForeignKey(Booking, related_name="items",
+                                verbose_name="الحجز", **CASCADE)
+    clinic = models.ForeignKey(Clinic, related_name="booking_items",
+                               verbose_name="الخدمة / العيادة", **PROTECT)
+    quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
+    price = models.DecimalField(verbose_name="السعر", **MONEY)
+
+    class Meta:
+        verbose_name = "بند حجز"
+        verbose_name_plural = "بنود الحجوزات"
+
+    @property
+    def line_total(self):
+        return self.quantity * self.price
+
+    def __str__(self):
+        return f"{self.booking.code} / {self.clinic.name_ar}"
+
+
 class Diagnosis(Coded):
     booking = models.ForeignKey(Booking, related_name="diagnoses",
                                 verbose_name="الحجز", **PROTECT)

@@ -65,8 +65,12 @@ function seedDb() {
     { id: 2, code: "LAB-0002", barcode: "BC-0002", name_ar: "سكر صائم", name_en: "FBS", price: 1500, sample_type: "دم", normal_range: "70-99 mg/dL", group: 1, is_active: true }];
   db["lab-requests"] = [{ id: 1, code: "LREQ-0001", request_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 4500, discount: 0, insurance_pay_rate: 0, net_amount: 4500, is_active: true }];
   db["lab-request-items"] = [
-    { id: 1, request: 1, test: 1, barcode: "BC-0001", price: 3000 },
-    { id: 2, request: 1, test: 2, barcode: "BC-0002", price: 1500 }];
+    { id: 1, request: 1, test: 1, barcode: "BC-0001", quantity: 1, price: 3000 },
+    { id: 2, request: 1, test: 2, barcode: "BC-0002", quantity: 1, price: 1500 }];
+  db["booking-items"] = [
+    { id: 1, booking: 1, clinic: 1, quantity: 1, price: 5000 },
+    { id: 2, booking: 2, clinic: 1, quantity: 1, price: 5000 }];
+  db["radiology-request-items"] = [];
   db["lab-results"] = [
     { id: 1, request: 1, test: 1, result: "نتيجة نموذجية — ضمن الطبيعي", normal_range: "حسب العمر والجنس", executed_doctor: 1, result_date: "2026-12-16" },
     { id: 2, request: 1, test: 2, result: "95 mg/dL (نموذجي)", normal_range: "70-99 mg/dL", executed_doctor: 1, result_date: "2026-12-16" }];
@@ -220,8 +224,11 @@ function localPrepare(db, endpoint, row) {
     row.net_amount = Math.max(0, num("amount") - num("discount"));
   if (["lab-requests", "pharmacy-invoices"].includes(endpoint))
     row.net_amount = Math.max(0, num("total_amount") - num("discount"));
-  if (endpoint === "radiology-requests")
-    row.remaining_amount = Math.max(0, num("price") - num("paid_amount"));
+  if (endpoint === "radiology-requests") {
+    row.net_amount = Math.max(0, num("price") - num("discount"));
+    row.remaining_amount = Math.max(0, row.net_amount - num("paid_amount")); }
+  if (endpoint === "purchase-invoices")
+    row.net_amount = Math.max(0, num("total_amount") - num("discount") + num("tax"));
   return row;
 }
 const totalsByCurrency = (balances, currencies) => {
@@ -425,14 +432,24 @@ async function supabaseRequest(path, options = {}) {
         headers: { Prefer: "return=representation" },
         body: JSON.stringify(payload) });
     } catch (e) {
-      // Live schema may predate source_type/source_id: retry without them
-      // (the [مصدر endpoint#id] marker in description keeps traceability).
-      if (["PGRST204", "42703"].includes(e.code) &&
-          ("source_type" in payload || "source_id" in payload)) {
-        const { source_type, source_id, ...rest } = payload;
-        return sbFetch(table, query, { method: method2,
-          headers: { Prefer: "return=representation" },
-          body: JSON.stringify(rest) });
+      // Live schema may predate newer columns (source_*, discount/net,
+      // lab quantity): strip the unknown column and retry. Invoice lines
+      // for booking/radiology also ride in a [بنود:...] marker, and a lab
+      // line keeps qty in its barcode marker with price = line total, so
+      // nothing is lost before schema.sql is re-run on the live DB.
+      if (["PGRST204", "42703"].includes(e.code)) {
+        const col = (String(e.message || "").match(/'([a-z_]+)' column/) ||
+                     String(e.message || "").match(/column "?([a-z_]+)"?/))?.[1];
+        if (col && col in payload) {
+          const rest = { ...payload };
+          if (table === "lab_request_items" && col === "quantity" &&
+              Number(rest.quantity || 1) !== 1) {
+            rest.price = Number(rest.price || 0) * Number(rest.quantity || 1);
+            rest.barcode = `${String(rest.barcode || "").split("#q")[0]}#q${rest.quantity}`;
+          }
+          delete rest[col];
+          return sbWrite(query, method2, rest);
+        }
       }
       throw e;
     }
@@ -512,7 +529,7 @@ const ICONS = {
   "diagnosis-services":"🩻","radiology-services":"☢️","radiology-requests":"🖥️","radiology-results":"📄",
   "lab-groups":"🧪","lab-tests":"🔬","lab-requests":"🧫","lab-request-items":"🧴","lab-results":"📊",
   "medicine-groups":"💊","medicine-categories":"🏷️",medicines:"💊","pharmacy-invoices":"🧾",
-  "pharmacy-invoice-items":"🛍️",
+  "pharmacy-invoice-items":"🛍️","booking-items":"🧾","radiology-request-items":"🩻",
 };
 const GROUP_ICONS = {"المحاسبة والأستاذ العام":"📚","العملاء والتأمين":"🛡️","المخزون والمشتريات":"📦","المستخدمون والصلاحيات":"🔐","العيادة والاستقبال":"🏥","الأشعة":"🩻","المختبر":"🔬","الصيدلية":"💊"};
 const iconOf = (endpoint) => ICONS[endpoint] || "✚";
@@ -628,7 +645,9 @@ const REQUIRED = {
   diagnoses:["booking","patient","diagnosis"],
   "diagnosis-services":["diagnosis","service_name"],
   "radiology-services":["name_ar"],
-  "radiology-requests":["request_date","patient","service"],
+  "radiology-requests":["request_date","patient"],
+  "booking-items":["booking","clinic"],
+  "radiology-request-items":["request","service"],
   "radiology-results":["request","result","result_date"],
   "lab-groups":["name_ar"],"lab-tests":["name_ar"],
   "lab-requests":["request_date","patient"],
@@ -648,6 +667,126 @@ const SearchInput = memo(function SearchInput({ initial, onSearch }) {
   return <input className="search" placeholder="ابحث بالرمز أو الاسم…"
                 value={value} onChange={(e) => setValue(e.target.value)} />;
 });
+// ---- Invoice line items: every operation form (booking / radiology / lab /
+// pharmacy / purchase) edits its lines inline — add/remove, qty × price,
+// auto subtotal, discount (header field), tax (purchase), net. Lines persist
+// in their child table; booking/radiology lines also ride in a [بنود:...]
+// marker on the header so they survive on the live DB before schema.sql is
+// re-run there (their child tables are new).
+const INVOICE_LINES = {
+  bookings: { child: "booking-items", parent: "booking", item: "clinic",
+    catalog: "clinics", priceKey: "price", catalogPrice: "price",
+    label: "الخدمة / العيادة", hide: ["amount", "net_amount"],
+    markerField: "initial_diagnosis" },
+  "radiology-requests": { child: "radiology-request-items", parent: "request",
+    item: "service", catalog: "radiology-services", priceKey: "price",
+    catalogPrice: "price", label: "خدمة الأشعة",
+    hide: ["service", "price", "net_amount", "remaining_amount"],
+    markerField: "notes" },
+  "lab-requests": { child: "lab-request-items", parent: "request",
+    item: "test", catalog: "lab-tests", priceKey: "price",
+    catalogPrice: "price", label: "الفحص", hide: ["total_amount", "net_amount"] },
+  "pharmacy-invoices": { child: "pharmacy-invoice-items", parent: "invoice",
+    item: "medicine", catalog: "medicines", priceKey: "sale_price",
+    catalogPrice: "sale_price", label: "العلاج",
+    hide: ["total_amount", "net_amount"] },
+  "purchase-invoices": { child: "purchase-invoice-items", parent: "invoice",
+    item: "item", catalog: "items", priceKey: "purchase_price",
+    catalogPrice: "purchase_price", label: "الصنف",
+    hide: ["total_amount", "net_amount"] },
+};
+const lineKey = () => `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+const blankLine = () => ({ key: lineKey(), id: null, item: "", quantity: 1, price: "" });
+const encodeLinesMarker = (lines) => {
+  const raw = JSON.stringify(lines.map((l) => [Number(l.item), Number(l.quantity || 0), Number(l.price || 0)]));
+  return `[بنود:${btoa(unescape(encodeURIComponent(raw)))}]`;
+};
+const decodeLinesMarker = (text) => {
+  const m = String(text || "").match(/\[بنود:([A-Za-z0-9+/=]+)\]/);
+  if (!m) return null;
+  try {
+    return JSON.parse(decodeURIComponent(escape(atob(m[1]))))
+      .map(([item, quantity, price]) => ({ key: lineKey(), id: null, item, quantity, price }));
+  } catch { return null; }
+};
+const stripLinesMarker = (text) =>
+  String(text || "").replace(/\s*\[بنود:[A-Za-z0-9+/=]+\]/g, "").trim();
+const invoiceTotals = (endpoint, lines, form) => {
+  const subtotal = lines.reduce((t, l) =>
+    t + Number(l.quantity || 0) * Number(l.price || 0), 0);
+  const discount = Number(form?.discount || 0);
+  const tax = endpoint === "purchase-invoices" ? Number(form?.tax || 0) : 0;
+  return { subtotal, discount, tax, net: Math.max(0, subtotal - discount + tax) };
+};
+// Child-table request that never flips the whole app to local mode when the
+// live DB has not got the new table yet (marker fallback covers that case).
+async function childRequest(path, options = {}) {
+  if (supabaseConfigured && !localMode) {
+    try { return await supabaseRequest(path, options); }
+    catch (e) { if (e instanceof SupabaseUnavailable) return null; throw e; }
+  }
+  return request(path, options);
+}
+function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
+  const cfg = INVOICE_LINES[endpoint];
+  const catalog = useOptions(cfg.catalog);
+  const totals = invoiceTotals(endpoint, lines, form);
+  const update = (key, patch) => setLines((ls) =>
+    ls.map((l) => (l.key === key ? { ...l, ...patch } : l)));
+  const pick = (line, value) => {
+    const item = value ? Number(value) : "";
+    const found = catalog.find((c) => c.id === item);
+    update(line.key, { item,
+      price: found ? Number(found[cfg.catalogPrice] || 0) : line.price });
+  };
+  return (
+    <div className="invoice-lines">
+      <div className="invoice-lines-head">
+        <b>بنود الفاتورة</b>
+        <button type="button" className="primary small"
+                onClick={() => setLines((ls) => [...ls, blankLine()])}>
+          ＋ إضافة بند
+        </button>
+      </div>
+      {loading && <p className="invoice-lines-note">جارٍ تحميل البنود…</p>}
+      {!loading && lines.map((line, ix) => (
+        <div className="invoice-line" key={line.key}>
+          <label className="field grow"><span>{cfg.label} {ix + 1}</span>
+            <select value={line.item ?? ""} required
+                    onChange={(e) => pick(line, e.target.value)}>
+              <option value="">اختر…</option>
+              {catalog.map((c) => (
+                <option key={c.id} value={c.id}>{labelOf(c)}</option>))}
+            </select></label>
+          <label className="field qty"><span>الكمية</span>
+            <input type="number" min="0" step="0.01" value={line.quantity}
+                   onChange={(e) => update(line.key, { quantity: e.target.value })} /></label>
+          <label className="field price"><span>السعر</span>
+            <input type="number" min="0" step="0.01" value={line.price}
+                   onChange={(e) => update(line.key, { price: e.target.value })} /></label>
+          <div className="field line-total"><span>مبلغ البند</span>
+            <strong>{fmtMoney(Number(line.quantity || 0) * Number(line.price || 0))}</strong></div>
+          <button type="button" className="danger line-remove" title="حذف البند"
+                  aria-label={`حذف البند ${ix + 1}`}
+                  onClick={() => setLines((ls) => ls.filter((l) => l.key !== line.key))}>
+            🗑️
+          </button>
+        </div>))}
+      {!loading && !lines.length &&
+        <p className="invoice-lines-note">لا بنود بعد — اضغط «إضافة بند».</p>}
+      <div className="invoice-totals">
+        <span>الإجمالي <strong>{fmtMoney(totals.subtotal)}</strong></span>
+        <span>الخصم <strong>-{fmtMoney(totals.discount)}</strong></span>
+        {endpoint === "purchase-invoices" &&
+          <span>الضريبة <strong>+{fmtMoney(totals.tax)}</strong></span>}
+        <span className="net">الصافي <strong>{fmtMoney(totals.net)}</strong></span>
+        {endpoint === "radiology-requests" &&
+          <span>المتبقي <strong>{fmtMoney(Math.max(0,
+            totals.net - Number(form?.paid_amount || 0)))}</strong></span>}
+      </div>
+    </div>
+  );
+}
 function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill }) {
   const [allRows, setAllRows] = useState(() => pageCache.get(entity.endpoint) || []);
   const [loading, setLoading] = useState(() => !pageCache.has(entity.endpoint));
@@ -656,6 +795,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const [editing, setEditing] = useState(null); // null | {} | row
   const [form, setForm] = useState({});
   const [error, setError] = useState("");
+  const [lines, setLines] = useState([]);
+  const [deletedLineIds, setDeletedLineIds] = useState([]);
+  const [linesLoading, setLinesLoading] = useState(false);
+  const lineCfg = INVOICE_LINES[entity.endpoint];
   const columns = useMemo(() => entity.fields.slice(0, 6), [entity]);
 
   // Load the entity once; searching is instant client-side filtering over a
@@ -684,6 +827,34 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
                           : type === "checkbox" ? name === "is_active" : "";
     }
     setForm(initial);
+    setDeletedLineIds([]);
+    if (!lineCfg) { setLines([]); return; }
+    const markerLines = lineCfg.markerField
+      ? decodeLinesMarker(row?.[lineCfg.markerField]) : null;
+    if (!row?.id) { setLines(markerLines?.length ? markerLines : [blankLine()]); return; }
+    setLinesLoading(true);
+    childRequest(`/${lineCfg.child}/?page_size=500`)
+      .then((data) => {
+        const mine = (data ? listOf(data) : [])
+          .filter((r) => Number(r[lineCfg.parent]) === Number(row.id));
+        if (mine.length) {
+          setLines(mine.map((r) => {
+            let quantity = Number(r.quantity ?? 1), price = Number(r[lineCfg.priceKey] || 0);
+            const qm = String(r.barcode || "").match(/#q([0-9.]+)$/);
+            if (qm && (r.quantity == null)) { quantity = Number(qm[1]); price = quantity ? price / quantity : price; }
+            return { key: lineKey(), id: r.id, item: r[lineCfg.item],
+                     quantity, price, raw: r };
+          }));
+        } else if (markerLines?.length) setLines(markerLines);
+        else if (entity.endpoint === "bookings" && row.clinic)
+          setLines([{ ...blankLine(), item: row.clinic, price: Number(row.amount || 0) }]);
+        else if (entity.endpoint === "radiology-requests" && row.service)
+          setLines([{ ...blankLine(), item: row.service, price: Number(row.price || 0) }]);
+        else setLines([{ ...blankLine(),
+          price: Number(row.total_amount || row.amount || row.price || 0) }]);
+      })
+      .catch(() => setLines(markerLines?.length ? markerLines : [blankLine()]))
+      .finally(() => setLinesLoading(false));
   };
   useEffect(() => {
     if (!prefill) return;
@@ -693,6 +864,15 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     setForm({ ...initial, ...prefill });
     setEditing({});
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const onLinesChange = useCallback((updater) => {
+    setLines((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      const gone = prev.filter((l) => l.id && !next.some((n) => n.key === l.key))
+        .map((l) => l.id);
+      if (gone.length) setDeletedLineIds((d) => [...new Set([...d, ...gone])]);
+      return next;
+    });
   }, []);
   const onFieldChange = useCallback(
     (name, value) => setForm((f) => ({ ...f, [name]: value })), []);
@@ -705,6 +885,16 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       .filter((name) => form[name] === "" || form[name] == null)
       .map((name) => entity.fields.find(([n]) => n === name)?.[1] || name);
     if (missing.length) { setError(`املأ الحقول الإلزامية: ${missing.join("، ")}`); return; }
+    if (lineCfg) {
+      if (linesLoading) { setError("انتظر تحميل بنود الفاتورة"); return; }
+      if (!lines.length || lines.some((l) => !l.item ||
+          !(Number(l.quantity) > 0) || !(Number(l.price) >= 0) || l.price === "")) {
+        setError("أضف بندًا واحدًا على الأقل: اختر البند واكتب كمية أكبر من صفر وسعرًا");
+        return; }
+      if (Number(form.discount || 0) > invoiceTotals(entity.endpoint, lines, form).subtotal +
+          (entity.endpoint === "purchase-invoices" ? Number(form.tax || 0) : 0)) {
+        setError("الخصم أكبر من إجمالي البنود"); return; }
+    }
     const body = { ...form };
     for (const [name, , type] of entity.fields) {
       if (body[name] === "") body[name] = type === "number" ? "0" : null;
@@ -765,11 +955,22 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       if (entity.endpoint === "pharmacy-invoice-items")
         body.barcode = (await relRows("medicines")).find((r) => r.id === Number(body.medicine))?.barcode || editing.barcode || "";
     }
-    if (entity.endpoint === "bookings") body.net_amount = Math.max(0, Number(body.amount||0) - Number(body.discount||0));
-    if (["lab-requests","pharmacy-invoices"].includes(entity.endpoint))
-      body.net_amount = Math.max(0, Number(body.total_amount||0) - Number(body.discount||0));
-    if (entity.endpoint === "radiology-requests")
-      body.remaining_amount = Math.max(0, Number(body.price||0) - Number(body.paid_amount||0));
+    if (lineCfg) {
+      const t = invoiceTotals(entity.endpoint, lines, body);
+      if (entity.endpoint === "bookings") {
+        body.amount = t.subtotal; body.net_amount = t.net;
+        if (!body.clinic) body.clinic = Number(lines[0].item);
+      } else if (entity.endpoint === "radiology-requests") {
+        body.price = t.subtotal; body.net_amount = t.net;
+        body.remaining_amount = Math.max(0, t.net - Number(body.paid_amount || 0));
+        body.service = Number(lines[0].item);
+      } else {
+        body.total_amount = t.subtotal; body.net_amount = t.net;
+      }
+      if (lineCfg.markerField)
+        body[lineCfg.markerField] =
+          `${stripLinesMarker(body[lineCfg.markerField])} ${encodeLinesMarker(lines)}`.trim();
+    }
     if (entity.endpoint === "journal-entries") {
       const ep = SOURCE_TYPES[body.source_type];
       if (ep && Number(body.source_id) > 0 &&
@@ -799,6 +1000,34 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
                         { method: "PATCH", body: JSON.stringify(body) })
         : await request(`/${entity.endpoint}/`,
                         { method: "POST", body: JSON.stringify(body) });
+      if (lineCfg && saved?.id) {
+        const catalog = optionsCache.get(lineCfg.catalog) ||
+          listOf(await childRequest(`/${lineCfg.catalog}/?page_size=500`)
+            .catch(() => ({ results: [] })) || { results: [] });
+        for (const id of deletedLineIds)
+          await childRequest(`/${lineCfg.child}/${id}/`, { method: "DELETE" });
+        for (const line of lines) {
+          const found = catalog.find((c) => c.id === Number(line.item));
+          const payload = { [lineCfg.parent]: saved.id,
+            [lineCfg.item]: Number(line.item),
+            quantity: Number(line.quantity),
+            [lineCfg.priceKey]: Number(line.price) };
+          if (entity.endpoint === "purchase-invoices") {
+            payload.sale_price = Number(line.raw?.sale_price ?? found?.sale_price ?? 0);
+            payload.tax = Number(line.raw?.tax || 0);
+          }
+          if (["lab-requests", "pharmacy-invoices"].includes(entity.endpoint))
+            payload.barcode = found?.barcode || line.raw?.barcode || "";
+          if (line.id)
+            await childRequest(`/${lineCfg.child}/${line.id}/`,
+              { method: "PATCH", body: JSON.stringify(payload) });
+          else
+            await childRequest(`/${lineCfg.child}/`,
+              { method: "POST", body: JSON.stringify(payload) });
+        }
+        pageCache.delete(lineCfg.child); optionsCache.delete(lineCfg.child);
+        rowsCache.delete(lineCfg.child);
+      }
       setAllRows((rs) => { const n=rs.map((r) =>
         r.id === tempId ? { ...optimistic, ...saved } : r);
         pageCache.set(entity.endpoint,n); return n; });
@@ -905,13 +1134,20 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
               </button>
             </div>
             <div className="form-grid">
-              {entity.fields.map((field) => (
+              {entity.fields
+                .filter(([name]) => !lineCfg?.hide.includes(name))
+                .map((field) => (
                 <Field key={field[0]} field={field} value={form[field[0]]}
                        onChange={onFieldChange} endpoint={entity.endpoint} editing={editing} />
               ))}
+              {lineCfg && (
+                <InvoiceLines endpoint={entity.endpoint} lines={lines}
+                              setLines={onLinesChange} form={form}
+                              loading={linesLoading} />)}
             </div>
             <div className="modal-actions">
-              <button type="submit" className="primary">حفظ</button>
+              <button type="submit" className="primary"
+                      disabled={Boolean(lineCfg && linesLoading)}>حفظ</button>
               <button type="button" className="back-btn" onClick={() => setEditing(null)}><span aria-hidden="true">→</span> رجوع</button>
             </div>
           </form>
@@ -978,7 +1214,8 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     const eps = ["chart-accounts", "account-balances", "journal-entries",
       "journal-lines", "currencies", "fiscal-years", ...SOURCE_ENDPOINTS,
       "patients", "doctors", "clinics", "payment-methods",
-      "lab-tests", "lab-request-items", "lab-results",
+      "lab-tests", "lab-request-items", "lab-results", "booking-items",
+      "radiology-request-items",
       "medicines", "pharmacy-invoice-items",
       "radiology-services", "radiology-results",
       "suppliers", "items", "purchase-invoice-items"];
@@ -1426,7 +1663,16 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         meta: [nameOf("clinics", r.clinic), nameOf("doctors", r.doctor),
                r.booking_time ? String(r.booking_time).slice(0, 5) : "", r.status]
               .filter((x) => x && x !== "—").join(" • "),
-        items: [{ name: `خدمة ${nameOf("clinics", r.clinic)}`, qty: 1, price: total, amount: total }],
+        items: (() => { const its = (data["booking-items"] || [])
+            .filter((i) => i.booking === r.id);
+          const marked = its.length ? null : decodeLinesMarker(r.initial_diagnosis);
+          if (its.length) return its.map((i) => ({ name: nameOf("clinics", i.clinic),
+            qty: Number(i.quantity || 0), price: Number(i.price || 0),
+            amount: Number(i.quantity || 0) * Number(i.price || 0) }));
+          if (marked?.length) return marked.map((i) => ({ name: nameOf("clinics", i.item),
+            qty: Number(i.quantity || 0), price: Number(i.price || 0),
+            amount: Number(i.quantity || 0) * Number(i.price || 0) }));
+          return [{ name: `خدمة ${nameOf("clinics", r.clinic)}`, qty: 1, price: total, amount: total }]; })(),
         total, discount, net, paid, remaining: Math.max(0, net - paid),
         insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
         ...personOf("booking", r) });
@@ -1434,15 +1680,20 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     for (const r of mine(data["lab-requests"], "request_date")) {
       const its = (data["lab-request-items"] || []).filter((i) => i.request === r.id);
       const res = (data["lab-results"] || []).filter((x) => x.request === r.id);
-      const total = Number(r.total_amount || its.reduce((t, i) => t + Number(i.price || 0), 0));
+      const labQty = (i) => Number(i.quantity ??
+          (String(i.barcode || "").match(/#q([0-9.]+)$/)?.[1] || 1));
+      const labPrice = (i) => i.quantity == null && /#q/.test(String(i.barcode || ""))
+          ? Number(i.price || 0) / (labQty(i) || 1) : Number(i.price || 0);
+      const total = Number(r.total_amount ||
+        its.reduce((t, i) => t + labQty(i) * labPrice(i), 0));
       const discount = Number(r.discount || 0);
       const net = Number(r.net_amount ?? Math.max(0, total - discount));
       const paid = paidOf(r, net);
       out.push({ key: `lab-requests-${r.id}`, kind: "lab", ep: "lab-requests", row: r,
         title: "مختبر وتحاليل", date: r.request_date, code: r.code,
         meta: [nameOf("doctors", r.doctor)].filter((x) => x !== "—").join(" • "),
-        items: its.length ? its.map((i) => ({ name: nameOf("lab-tests", i.test), qty: 1,
-          price: Number(i.price || 0), amount: Number(i.price || 0),
+        items: its.length ? its.map((i) => ({ name: nameOf("lab-tests", i.test),
+          qty: labQty(i), price: labPrice(i), amount: labQty(i) * labPrice(i),
           note: res.find((x) => x.test === i.test)?.result || "" }))
           : [{ name: "طلب تحليل (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
         total, discount, net, paid, remaining: Math.max(0, net - paid),
@@ -1469,13 +1720,29 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     }
     for (const r of mine(data["radiology-requests"], "request_date")) {
       const res = (data["radiology-results"] || []).filter((x) => x.request === r.id);
-      const total = Number(r.price || 0), discount = 0, net = total;
+      const total = Number(r.price || 0);
+      const marked = decodeLinesMarker(r.notes);
+      const discount = Number(r.discount ?? 0);
+      const net = Number(r.net_amount ?? Math.max(0, total - discount));
       const paid = paidOf(r, net);
       out.push({ key: `radiology-requests-${r.id}`, kind: "radiology", ep: "radiology-requests", row: r,
         title: "أشعة", date: r.request_date, code: r.code,
         meta: [nameOf("doctors", r.doctor), r.status].filter((x) => x && x !== "—").join(" • "),
-        items: [{ name: nameOf("radiology-services", r.service), qty: 1, price: total,
-          amount: total, note: res.map((x) => x.result).filter(Boolean).join("، ") }],
+        items: (() => { const its = (data["radiology-request-items"] || [])
+            .filter((i) => i.request === r.id);
+          const note = res.map((x) => x.result).filter(Boolean).join("، ");
+          if (its.length) return its.map((i, ix) => ({
+            name: nameOf("radiology-services", i.service),
+            qty: Number(i.quantity || 0), price: Number(i.price || 0),
+            amount: Number(i.quantity || 0) * Number(i.price || 0),
+            note: ix === 0 ? note : "" }));
+          if (marked?.length) return marked.map((i, ix) => ({
+            name: nameOf("radiology-services", i.item),
+            qty: Number(i.quantity || 0), price: Number(i.price || 0),
+            amount: Number(i.quantity || 0) * Number(i.price || 0),
+            note: ix === 0 ? note : "" }));
+          return [{ name: nameOf("radiology-services", r.service), qty: 1,
+            price: total, amount: total, note }]; })(),
         total, discount, net, paid, remaining: Math.max(0,
           Number(r.remaining_amount ?? (net - paid))),
         insuranceRate: 0, paymentType: r.payment_type, ...personOf("radiology", r) });
@@ -1486,7 +1753,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       const total = Number(r.total_amount ||
         its.reduce((t, i) => t + Number(i.quantity || 0) * Number(i.purchase_price || 0), 0));
       const discount = Number(r.discount || 0), tax = Number(r.tax || 0);
-      const net = Math.max(0, total - discount + tax);
+      const net = Number(r.net_amount ?? Math.max(0, total - discount + tax));
       const paid = paidOf(r, net);
       out.push({ key: `purchase-invoices-${r.id}`, kind: "purchase", ep: "purchase-invoices", row: r,
         title: "فاتورة شراء (مشتريات)", date: r.invoice_date, code: r.invoice_no || r.code,

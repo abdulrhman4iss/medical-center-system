@@ -911,3 +911,30 @@ aside{will-change:transform}
   .patient-stmt.single .invoice-list{display:none!important}
   .invoice-dept{border:1px solid #c3d5dd}
 }
+
+/* Invoice line items editor (all operation forms) */
+.invoice-lines{grid-column:1/-1;border:1px solid var(--border);border-radius:var(--r-sm);
+  padding:12px;background:var(--surface-muted,transparent);min-width:0}
+.invoice-lines-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.invoice-lines-head b{font-size:15px}
+.primary.small{padding:7px 14px;min-height:38px}
+.invoice-line{display:grid;grid-template-columns:minmax(0,1fr) 90px 120px 120px 42px;
+  gap:8px;align-items:end;margin-bottom:8px;min-width:0}
+.invoice-line .field{min-width:0}
+.invoice-line .line-total strong{display:flex;align-items:center;min-height:41px;
+  font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.invoice-line .line-remove{min-height:41px;padding:6px}
+.invoice-lines-note{color:var(--muted);font-size:13px;margin:4px 0}
+.invoice-totals{display:flex;flex-wrap:wrap;gap:8px 18px;border-top:1px dashed var(--border);
+  padding-top:10px;margin-top:4px;font-size:14px}
+.invoice-totals strong{font-variant-numeric:tabular-nums}
+.invoice-totals .net{font-size:16px}
+@media(max-width:640px){
+  .invoice-line{grid-template-columns:minmax(0,1fr) 76px 42px;
+    grid-template-areas:"item item remove" "qty price total"}
+  .invoice-line .grow{grid-area:item}
+  .invoice-line .qty{grid-area:qty}
+  .invoice-line .price{grid-area:price}
+  .invoice-line .line-total{grid-area:total}
+  .invoice-line .line-remove{grid-area:remove}
+}
