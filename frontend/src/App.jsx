@@ -861,7 +861,11 @@ export default function App() {
   const [page, setPage] = useState("dashboard");
   const [dark, setDark] = useState(() => localStorage.getItem("mc-theme")==="dark");
   const [menu, setMenu] = useState(false);
-  const goPage=(x)=>{setPage(x);setMenu(false);};
+  const [openGroups, setOpenGroups] = useState(() => new Set(GROUPS[0] ? [GROUPS[0][0]] : []));
+  const toggleGroup=(group)=>setOpenGroups(prev=>{const next=new Set(prev);next.has(group)?next.delete(group):next.add(group);return next;});
+  const goPage=(x)=>{setPage(x);setMenu(false);
+    const owner=GROUPS.find(([,items])=>items.some(([endpoint])=>endpoint===x));
+    if(owner) setOpenGroups(prev=>new Set(prev).add(owner[0]));};
   const [toast, setToast] = useState("");
   const notify = (message) => {
     setToast(message);
@@ -882,18 +886,25 @@ export default function App() {
                 onClick={() => goPage("dashboard")}>
           <span className="nav-ic">🏠</span>لوحة التحكم
         </button>
-        {GROUPS.map(([group, items]) => (
-          <div key={group}>
-            <p className="group-title"><span className="group-ic">{GROUP_ICONS[group] || "✚"}</span>{group}</p>
-            {items.map(([endpoint, title]) => (
-              <button key={endpoint}
-                      className={page === endpoint ? "nav active" : "nav"}
-                      onClick={() => goPage(endpoint)}>
-                <span className="nav-ic">{iconOf(endpoint)}</span>{title}
-              </button>
-            ))}
+        {GROUPS.map(([group, items]) => { const open=openGroups.has(group); return (
+          <div key={group} className={open ? "nav-group open" : "nav-group"}>
+            <button type="button" className="group-title" aria-expanded={open}
+                    onClick={() => toggleGroup(group)}>
+              <span className="group-ic">{GROUP_ICONS[group] || "✚"}</span>{group}
+            </button>
+            <div className="accordion" aria-hidden={!open}>
+              <div className="accordion-inner">
+                {items.map(([endpoint, title]) => (
+                  <button key={endpoint} tabIndex={open ? 0 : -1}
+                          className={page === endpoint ? "nav active" : "nav"}
+                          onClick={() => goPage(endpoint)}>
+                    <span className="nav-ic">{iconOf(endpoint)}</span>{title}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
-        ))}
+        ); })}
         <footer>© issa</footer>
       </aside>
       <main>
@@ -904,9 +915,11 @@ export default function App() {
             {dark ? "☀️ نهاري" : "🌙 ليلي"}
           </button>
         </header>
-        {page === "dashboard"
-          ? <Dashboard go={goPage} />
-          : <EntityPage key={page} entity={ENTITIES[page]} notify={notify} />}
+        <div key={page} className="page-enter">
+          {page === "dashboard"
+            ? <Dashboard go={goPage} />
+            : <EntityPage entity={ENTITIES[page]} notify={notify} />}
+        </div>
       </main>
       {toast && <div className="toast">{toast}</div>}
     </div>
