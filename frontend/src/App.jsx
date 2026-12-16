@@ -865,6 +865,27 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   );
 }
 
+// Consistent line icons for the reports screen (same stroke, same optical size).
+function ReportIcon({ name }) {
+  const paths = {
+    chart: <><path d="M4 20h16" /><path d="M7 20v-6M12 20V5M17 20v-9" /></>,
+    trial: <><path d="M12 4v15M7.5 20h9M12 6.5H5.5M12 6.5h6.5" /><path d="m5.5 6.5-2.3 5.6a3.4 3.4 0 0 0 4.6 0L5.5 6.5Zm13 0-2.3 5.6a3.4 3.4 0 0 0 4.6 0l-2.3-5.6Z" /></>,
+    statement: <><rect x="6" y="3" width="12" height="18" rx="2" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
+    gl: <><path d="M12 6.5C10 5 7.2 4.4 4.5 4.5v14c2.7-.1 5.5.5 7.5 2 2-1.5 4.8-2.1 7.5-2v-14c-2.7-.1-5.5.5-7.5 2Z" /><path d="M12 6.5v14" /></>,
+    journal: <><rect x="5.5" y="3" width="13" height="18" rx="2" /><path d="M9.5 3v18M12.5 8h3.5M12.5 12h3.5M12.5 16h2" /></>,
+    trace: <><path d="M10.5 13.5a4.5 4.5 0 0 0 6.4 0l2.1-2.1a4.5 4.5 0 0 0-6.4-6.4l-1 1" /><path d="M13.5 10.5a4.5 4.5 0 0 0-6.4 0L5 12.6a4.5 4.5 0 0 0 6.4 6.4l1-1" /></>,
+    back: <><path d="M4.5 12h15" /><path d="m13.5 6 6 6-6 6" /></>,
+    print: <><path d="M7 8V3.5h10V8" /><path d="M7 17H4.5V8h15v9H17" /><rect x="7" y="14" width="10" height="6.5" rx="1" /></>,
+    download: <><path d="M12 3.5v11M7 10l5 5 5-5" /><path d="M4.5 20.5h15" /></>,
+  };
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+         strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+      {paths[name] || paths.chart}
+    </svg>
+  );
+}
+
 // ---- Accounting reports: statement / trial balance / GL rollup / journal /
 // source traceability. Computed from opening balances + journal lines;
 // only posted entries affect the GL unless the toggle is switched off.
@@ -975,11 +996,11 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     d: t.d + Number(l.debit || 0), c: t.c + Number(l.credit || 0) }), { d: 0, c: 0 });
 
   const tabs = [
-    ["trial", "⚖️", "ميزان المراجعة", "توازن المدين والدائن"],
-    ["statement", "🧾", "كشف حساب", "حركات حساب ورصيده الجاري"],
-    ["gl", "📚", "الأستاذ العام", "تجميع الأبناء حتى المستوى السادس"],
-    ["journal", "📒", "تقرير القيود", "كل قيد وحالته وأثره"],
-    ["trace", "🔗", "تتبع المصدر", "من المستند إلى قيده وأثره"]];
+    ["trial", "trial", "ميزان المراجعة", "المدين والدائن في توازن"],
+    ["statement", "statement", "كشف حساب", "الحركات والرصيد الجاري"],
+    ["gl", "gl", "الأستاذ العام", "أرصدة مجمّعة لكل مستوى"],
+    ["journal", "journal", "تقرير القيود", "حالة كل قيد وأثره"],
+    ["trace", "trace", "تتبع المصدر", "من المستند إلى القيد"]];
   const postedCount = entries.filter((e) => e.is_posted).length;
   const balanceDiff = totals.closeD - totals.closeC;
   const num = (v) => <td className="num">{v ? fmtMoney(v) : "—"}</td>;
@@ -1212,7 +1233,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       </div>
       <div className="page-head report-hero">
         <div className="page-title">
-          <span className="page-ic" aria-hidden="true">📊</span>
+          <span className="page-ic report-hero-ic" aria-hidden="true"><ReportIcon name="chart" /></span>
           <div><span className="report-logo">&gt;_ issa</span>
             <h1>التقارير المحاسبية والتتبع</h1>
             <p>كشف حساب • ميزان مراجعة • أستاذ عام • قيود • مصدر ↔ قيد</p>
@@ -1220,12 +1241,16 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
               <span>{curCode || "كل العملات"}</span>
               <span>{postedOnly ? "المرحّلة فقط" : "كل القيود"}</span></div></div>
         </div>
-        <div className="page-actions">
-          <button type="button" className="back-btn" onClick={onBack}>
-            <span aria-hidden="true">→</span> رجوع</button>
-          <button type="button" onClick={() => window.print()}>🖨️ طباعة</button>
-          <button type="button" className="primary pdf-btn" onClick={exportPdf}>
-            <span aria-hidden="true">⬇️</span> تصدير PDF</button>
+        <div className="report-actions">
+          <button type="button" className="report-action" onClick={onBack}>
+            <span className="report-action-ic"><ReportIcon name="back" /></span>
+            <span>رجوع</span></button>
+          <button type="button" className="report-action" onClick={() => window.print()}>
+            <span className="report-action-ic"><ReportIcon name="print" /></span>
+            <span>طباعة</span></button>
+          <button type="button" className="report-action pdf-btn" onClick={exportPdf}>
+            <span className="report-action-ic"><ReportIcon name="download" /></span>
+            <span>تصدير PDF</span></button>
         </div>
       </div>
       {error && <div className="alert">{error}</div>}
@@ -1233,20 +1258,20 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         <div className="card report-kpi"><span>العملة</span><strong>{curCode || "الكل"}</strong><small>{from || to ? `${from || "البداية"} ← ${to || "اليوم"}` : "كل الفترة"}</small></div>
         <div className="card report-kpi"><span>إجمالي المدين الختامي</span><strong>{fmtMoney(totals.closeD)}</strong><small>{curCode}</small></div>
         <div className="card report-kpi"><span>إجمالي الدائن الختامي</span><strong>{fmtMoney(totals.closeC)}</strong><small>{curCode}</small></div>
-        <div className={`card report-kpi ${Math.abs(balanceDiff) < 0.005 ? "ok" : "bad"}`}><span>حالة الميزان</span><strong>{Math.abs(balanceDiff) < 0.005 ? "✅ متوازن" : "⚠️ فرق"}</strong><small>{Math.abs(balanceDiff) < 0.005 ? "المدين = الدائن" : fmtMoney(Math.abs(balanceDiff))}</small></div>
+        <div className={`card report-kpi ${Math.abs(balanceDiff) < 0.005 ? "ok" : "bad"}`}><span>حالة الميزان</span><strong>{Math.abs(balanceDiff) < 0.005 ? "متوازن" : "يوجد فرق"}</strong><small>{Math.abs(balanceDiff) < 0.005 ? "المدين = الدائن" : fmtMoney(Math.abs(balanceDiff))}</small></div>
         <div className="card report-kpi"><span>القيود</span><strong>{entries.length}</strong><small>{postedCount} مرحّل • {entries.length - postedCount} غير مرحّل</small></div>
       </div>
-      <h2 className="report-h">١ — اختر التقرير</h2>
+      <h2 className="report-h">اختر التقرير</h2>
       <div className="report-tabs" role="tablist">
         {tabs.map(([id, icon, label, desc]) => (
           <button key={id} role="tab" aria-selected={tab === id}
                   className={`report-tab ${tab === id ? "active" : ""}`}
                   onClick={() => setTab(id)}>
-            <span className="report-tab-ic">{icon}</span>
-            <span><b>{label}</b><small>{desc}</small></span>
+            <span className="report-tab-ic"><ReportIcon name={icon} /></span>
+            <b>{label}</b><small>{desc}</small>
           </button>))}
       </div>
-      <h2 className="report-h">٢ — الفلاتر</h2>
+      <h2 className="report-h">الفلاتر</h2>
       <div className="report-filters card">
         <label className="field"><span>العملة</span>
           <select value={currency} onChange={(e) => setCurrency(e.target.value)}>
@@ -1268,7 +1293,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         <label className="check"><input type="checkbox" checked={hideZero}
           onChange={(e) => setHideZero(e.target.checked)} /> إخفاء الصفرية</label>
       </div>
-      <h2 className="report-h">٣ — {tabs.find((t) => t[0] === tab)?.[2]}</h2>
+      <h2 className="report-h">{tabs.find((t) => t[0] === tab)?.[2]}</h2>
       <div className="report-body">{body}</div>
       <p className="report-print-note"><span dir="ltr">&gt;_ issa</span> • نظام المركز الطبي — تقرير محاسبي • العملة: {curCode || "الكل"} • {postedOnly ? "القيود المرحّلة فقط" : "كل القيود"}</p>
     </section>
@@ -1312,9 +1337,10 @@ function Dashboard({ go }) {
       <section className="module-group">
         <h2><span className="group-ic">📊</span>التقارير والتتبع</h2>
         <div className="modules">
-          <button className="card module" onClick={() => go("reports")}>
-            <span className="module-ic">📊</span>
-            <span>كشف حساب وميزان مراجعة وأستاذ عام وتتبع القيود</span>
+          <button className="card module report-module" onClick={() => go("reports")}>
+            <span className="module-ic report-module-ic"><ReportIcon name="chart" /></span>
+            <b>التقارير المحاسبية</b>
+            <small>كشف حساب • ميزان مراجعة • أستاذ عام • تتبع القيود</small>
           </button>
         </div>
       </section>
