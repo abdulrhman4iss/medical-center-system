@@ -789,7 +789,7 @@ function EntityPage({ entity, notify, onBack }) {
         </button>)}
       {editing && createPortal(
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
-          <form className="modal card" onSubmit={save}>
+          <form className="modal card" onSubmit={save} onFocusCapture={(e)=>{const el=e.target;setTimeout(()=>el.scrollIntoView({block:"center",behavior:"smooth"}),280);}}>
             <div className="modal-head">
               <h2>{iconOf(entity.endpoint)} {editing.id ? `تعديل — ${entity.title}` : `إضافة — ${entity.title}`}</h2>
               <button type="button" className="back-btn" onClick={() => setEditing(null)} aria-label="رجوع لقائمة السجلات">

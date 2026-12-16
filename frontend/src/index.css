@@ -414,3 +414,46 @@ header{justify-content:flex-start}
 @media(max-width:430px){
     .theme-btn{padding-inline:8px}
 }
+
+/* Compact add/edit fields: less height and whitespace, touch-friendly */
+.modal{padding:18px!important}
+.modal-head{margin-bottom:12px}
+.modal .form-grid{gap:10px 12px}
+.modal .field span{font-size:12.5px;line-height:1.35;margin-bottom:3px}
+.modal .field input,.modal .field select{
+  min-height:42px;height:42px;padding:7px 12px;line-height:1.35}
+.modal .field textarea{min-height:64px;padding:8px 12px;line-height:1.45;resize:vertical}
+.modal .check{min-height:42px;padding-block:4px}
+.modal-actions{gap:8px;margin-top:14px}
+.modal-actions button,.modal-actions .back-btn{min-height:42px;padding-block:8px}
+@media(max-width:600px){
+  .modal{padding:14px!important}
+  .modal-head{margin-bottom:10px}
+  .modal .form-grid{gap:9px}
+  .modal .field input,.modal .field select{min-height:41px;height:41px;padding:6px 11px}
+  .modal .field textarea{min-height:58px;padding:7px 11px}
+  .modal-actions{margin-top:12px}
+}
+
+/* Keyboard-friendly modal: dvh height, internal scroll, sticky footer */
+.overlay{height:100svh;height:100dvh;max-height:100dvh}
+.modal{display:flex;flex-direction:column;overflow:hidden!important;
+  max-height:calc(100dvh - 24px)!important;padding:0!important}
+.modal-head{flex:0 0 auto;margin:0;padding:16px 18px 10px}
+.modal .form-grid{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;
+  -webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-y;
+  padding:2px 18px 16px;scroll-padding-block:16px}
+.modal-actions{flex:0 0 auto;position:sticky;bottom:0;margin:0;
+  padding:12px 18px calc(12px + env(safe-area-inset-bottom,0px));
+  background:var(--surface);border-top:1px solid var(--border);
+  box-shadow:0 -8px 20px rgba(8,22,34,.08);z-index:2}
+.modal-actions .primary{flex:1}
+@media(max-width:600px){
+  .overlay{padding:8px!important}
+  .modal{max-height:calc(100dvh - 16px)!important;border-radius:18px}
+  .modal-head{padding:13px 14px 8px}
+  .modal .form-grid{padding:2px 14px 14px;gap:8px}
+  .modal .field input,.modal .field select{min-height:40px;height:40px}
+  .modal-actions{padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px))}
+  .modal-actions button,.modal-actions .back-btn{min-height:44px}
+}
