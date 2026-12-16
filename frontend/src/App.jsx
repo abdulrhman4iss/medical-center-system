@@ -936,6 +936,8 @@ function ReportIcon({ name }) {
     booking: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M4 10h16M8 3v4M16 3v4M8 15h3M8 18h5" /></>,
     lab: <><path d="M10 3h4M11 3v6l-5.5 9A2.4 2.4 0 0 0 7.6 21h8.8a2.4 2.4 0 0 0 2.1-3L13 9V3" /><path d="M8.5 15h7" /></>,
     pharmacy: <><path d="M12 4v16M4 12h16" /><rect x="4" y="4" width="16" height="16" rx="4" /></>,
+    patient: <><circle cx="12" cy="8" r="3.6" /><path d="M5 20c1.2-3.4 3.8-5 7-5s5.8 1.6 7 5" /></>,
+    radiology: <><rect x="4" y="4" width="16" height="16" rx="3" /><circle cx="12" cy="12" r="3.2" /><path d="M12 4v3M12 17v3M4 12h3M17 12h3" /></>,
   };
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
@@ -963,13 +965,17 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
   const [sourceEp, setSourceEp] = useState(trace?.sourceEndpoint || "bookings");
   const [sourceId, setSourceId] = useState(trace?.sourceId || "");
   const [sourceSearch, setSourceSearch] = useState("");
+  const [patientId, setPatientId] = useState(trace?.patientId || "");
+  const [patientKind, setPatientKind] = useState(trace?.patientKind || "all");
+  const [printMovement, setPrintMovement] = useState("");
 
   useEffect(() => {
     const eps = ["chart-accounts", "account-balances", "journal-entries",
       "journal-lines", "currencies", "fiscal-years", ...SOURCE_ENDPOINTS,
       "patients", "doctors", "clinics", "payment-methods",
       "lab-tests", "lab-request-items", "lab-results",
-      "medicines", "pharmacy-invoice-items"];
+      "medicines", "pharmacy-invoice-items",
+      "radiology-services", "radiology-results"];
     Promise.all(eps.map((ep) => request(`/${ep}/?page_size=500`)
       .then((d) => [ep, listOf(d)]).catch(() => [ep, []])))
       .then((pairs) => {
@@ -1075,6 +1081,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
     ["gl", "gl", "الأستاذ العام", "أرصدة مجمّعة لكل مستوى"],
     ["journal", "journal", "تقرير القيود", "حالة كل قيد وأثره"],
     ["trace", "trace", "تتبع المصدر", "من المستند إلى القيد"],
+    ["patient-statement", "patient", "كشف مريض", "حركاته وبنودها والمدفوع والمتبقي"],
     ["booking-movements", "booking", "كشف حركات الحجوزات", "الاستقبال والحجز والإيراد"],
     ["lab-movements", "lab", "كشف حركات المختبر والتحاليل", "الطلبات والبنود والنتائج"],
     ["pharmacy-movements", "pharmacy", "كشف حركات الصيدلية", "الفواتير والأدوية والمبيعات"]];
@@ -1375,7 +1382,176 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           </tbody></table></div>
       </div>
     </>);
+
+  }
+
+  // ---- Patient statement: every movement of one patient (booking / lab /
+  // pharmacy / radiology) with its items, amounts, paid and remaining.
+  // Paid is explicit for radiology (paid_amount); for the other movements
+  // there is no paid field, so cash/wallet counts as fully paid and
+  // credit/insurance as unpaid — stated on screen, never hidden.
+  const openPatientStatement = (pid, kind = "all") => {
+    setPatientId(String(pid || "")); setPatientKind(kind); setTab("patient-statement");
+  };
+  const paidOf = (r, net) => {
+    if (r.paid_amount != null && r.paid_amount !== "")
+      return Math.min(net, Math.max(0, Number(r.paid_amount || 0)));
+    return ["نقدًا", "محفظة"].includes(r.payment_type) ? net : 0;
+  };
+  const patientMovements = (pid) => {
+    const mine = (rows, dateKey) => (rows || [])
+      .filter((r) => Number(r.patient) === Number(pid) && inPeriod(r[dateKey]));
+    const out = [];
+    for (const r of mine(data.bookings, "booking_date")) {
+      const total = Number(r.amount || 0), discount = Number(r.discount || 0);
+      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const paid = paidOf(r, net);
+      out.push({ key: `bookings-${r.id}`, kind: "booking", ep: "bookings", row: r,
+        title: "حجز واستقبال", date: r.booking_date, code: r.code,
+        meta: [nameOf("clinics", r.clinic), nameOf("doctors", r.doctor),
+               r.booking_time ? String(r.booking_time).slice(0, 5) : "", r.status]
+              .filter((x) => x && x !== "—").join(" • "),
+        items: [{ name: `خدمة ${nameOf("clinics", r.clinic)}`, qty: 1, price: total, amount: total }],
+        total, discount, net, paid, remaining: Math.max(0, net - paid),
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type });
+    }
+    for (const r of mine(data["lab-requests"], "request_date")) {
+      const its = (data["lab-request-items"] || []).filter((i) => i.request === r.id);
+      const res = (data["lab-results"] || []).filter((x) => x.request === r.id);
+      const total = Number(r.total_amount || its.reduce((t, i) => t + Number(i.price || 0), 0));
+      const discount = Number(r.discount || 0);
+      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const paid = paidOf(r, net);
+      out.push({ key: `lab-requests-${r.id}`, kind: "lab", ep: "lab-requests", row: r,
+        title: "مختبر وتحاليل", date: r.request_date, code: r.code,
+        meta: [nameOf("doctors", r.doctor)].filter((x) => x !== "—").join(" • "),
+        items: its.length ? its.map((i) => ({ name: nameOf("lab-tests", i.test), qty: 1,
+          price: Number(i.price || 0), amount: Number(i.price || 0),
+          note: res.find((x) => x.test === i.test)?.result || "" }))
+          : [{ name: "طلب تحليل (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
+        total, discount, net, paid, remaining: Math.max(0, net - paid),
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type });
+    }
+    for (const r of mine(data["pharmacy-invoices"], "invoice_date")) {
+      const its = (data["pharmacy-invoice-items"] || []).filter((i) => i.invoice === r.id);
+      const total = Number(r.total_amount ||
+        its.reduce((t, i) => t + Number(i.quantity || 0) * Number(i.sale_price || 0), 0));
+      const discount = Number(r.discount || 0);
+      const net = Number(r.net_amount ?? Math.max(0, total - discount));
+      const paid = paidOf(r, net);
+      out.push({ key: `pharmacy-invoices-${r.id}`, kind: "pharmacy", ep: "pharmacy-invoices", row: r,
+        title: "صيدلية", date: r.invoice_date, code: r.code,
+        meta: [nameOf("doctors", r.doctor)].filter((x) => x !== "—").join(" • "),
+        items: its.length ? its.map((i) => ({ name: nameOf("medicines", i.medicine),
+          qty: Number(i.quantity || 0), price: Number(i.sale_price || 0),
+          amount: Number(i.quantity || 0) * Number(i.sale_price || 0) }))
+          : [{ name: "فاتورة صيدلية (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
+        total, discount, net, paid, remaining: Math.max(0, net - paid),
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type });
+    }
+    for (const r of mine(data["radiology-requests"], "request_date")) {
+      const res = (data["radiology-results"] || []).filter((x) => x.request === r.id);
+      const total = Number(r.price || 0), discount = 0, net = total;
+      const paid = paidOf(r, net);
+      out.push({ key: `radiology-requests-${r.id}`, kind: "radiology", ep: "radiology-requests", row: r,
+        title: "أشعة", date: r.request_date, code: r.code,
+        meta: [nameOf("doctors", r.doctor), r.status].filter((x) => x && x !== "—").join(" • "),
+        items: [{ name: nameOf("radiology-services", r.service), qty: 1, price: total,
+          amount: total, note: res.map((x) => x.result).filter(Boolean).join("، ") }],
+        total, discount, net, paid, remaining: Math.max(0,
+          Number(r.remaining_amount ?? (net - paid))),
+        insuranceRate: 0, paymentType: r.payment_type });
+    }
+    return out.sort((a, b) => String(a.date).localeCompare(String(b.date)) ||
+      a.key.localeCompare(b.key));
+  };
+  const printOneMovement = (key) => {
+    setPrintMovement(key);
+    const clear = () => { setPrintMovement("");
+      window.removeEventListener("afterprint", clear); };
+    window.addEventListener("afterprint", clear);
+    setTimeout(() => { window.print(); setTimeout(clear, 60000); }, 60);
+  };
+
+  if (tab === "patient-statement") {
+    const patients = data.patients || [];
+    const pid = patientId || (patients[0] ? String(patients[0].id) : "");
+    const patient = patients.find((x) => x.id === Number(pid));
+    const all = pid ? patientMovements(pid) : [];
+    const rows = patientKind === "all" ? all : all.filter((m) => m.kind === patientKind);
+    const tot = rows.reduce((t, m) => ({ total: t.total + m.total,
+      discount: t.discount + m.discount, net: t.net + m.net,
+      paid: t.paid + m.paid, remaining: t.remaining + m.remaining }),
+      { total: 0, discount: 0, net: 0, paid: 0, remaining: 0 });
+    const kinds = [["all", "كل الحركات"], ["booking", "حجوزات"], ["lab", "مختبر وتحاليل"],
+                   ["pharmacy", "صيدلية"], ["radiology", "أشعة"]];
+    body = (<div className={`patient-stmt ${printMovement ? "single" : ""}`}>
+      <div className="card patient-picker no-print">
+        <label className="field"><span>المريض</span>
+          <select value={pid} onChange={(e) => setPatientId(e.target.value)}>
+            {!patients.length && <option value="">لا مرضى بعد</option>}
+            {patients.map((x) => <option key={x.id} value={x.id}>
+              {x.code ? `${x.code} - ` : ""}{x.name_ar || x.name || `#${x.id}`}</option>)}
+          </select></label>
+        <div className="patient-kinds" role="tablist" aria-label="نوع الحركة">
+          {kinds.map(([id, label]) => (
+            <button key={id} type="button" role="tab" aria-selected={patientKind === id}
+              className={patientKind === id ? "active" : ""}
+              onClick={() => setPatientKind(id)}>{label}</button>))}
+        </div>
+      </div>
+      <div className="page-help">كشف مريض{patient ? `: ${patient.code || ""} ${patient.name_ar || ""}` : ""} —
+        {rows.length} حركة (حجز/مختبر/صيدلية/أشعة) بالفترة المختارة: الإجمالي {fmtMoney(tot.total)}،
+        الخصم {fmtMoney(tot.discount)}، الصافي {fmtMoney(tot.net)}،
+        المدفوع {fmtMoney(tot.paid)}، المتبقي {fmtMoney(tot.remaining)}.
+        المدفوع صريح في الأشعة، وفي بقية الحركات النقدي/المحفظة يُحسب مدفوعًا كاملًا
+        والآجل/التأمين متبقيًا لأنه لا حقل مدفوع فيها.
+        اطبع الكشف كاملًا من زر الطباعة/PDF أعلى الصفحة، أو حركة واحدة من زرها.</div>
+      <div className="patient-totals">
+        {[["الإجمالي", tot.total], ["الخصم", tot.discount], ["الصافي", tot.net],
+          ["المدفوع", tot.paid], ["المتبقي", tot.remaining]].map(([label, v]) => (
+          <div key={label} className={`card patient-total ${label === "المتبقي" && v > 0 ? "due" : ""}`}>
+            <span>{label}</span><strong>{fmtMoney(v)}</strong></div>))}
+      </div>
+      {rows.map((m) => (
+        <article key={m.key}
+          className={`card movement-card ${printMovement === m.key ? "print-this" : ""}`}>
+          <div className="movement-head">
+            <div><b>{m.title} — {m.code || `#${m.row.id}`}</b>
+              <small>{m.date}{m.meta ? ` • ${m.meta}` : ""}
+                {m.paymentType ? ` • الدفع: ${m.paymentType}` : ""}
+                {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}</small></div>
+            <div className="movement-head-actions no-print">
+              {docBtn(m.ep, m.row)}
+              <button type="button" className="link-btn"
+                onClick={() => printOneMovement(m.key)}>طباعة الحركة / PDF</button>
+              {journalCell(m.ep, m.row.id)}
+            </div>
+          </div>
+          <div className="table-wrap"><table>
+            <thead><tr><th>البند</th><th>الكمية</th><th>السعر</th><th>المبلغ</th></tr></thead>
+            <tbody>
+              {m.items.map((i, ix) => <tr key={ix}>
+                <td>{i.name}{i.note ? <small className="movement-note">{i.note}</small> : null}</td>
+                <td>{i.qty}</td><td className="num">{fmtMoney(i.price)}</td>
+                <td className="num">{fmtMoney(i.amount)}</td></tr>)}
+              <tr className="totals-row"><td>الإجمالي</td><td></td><td></td>
+                <td className="num">{fmtMoney(m.total)}</td></tr>
+              {m.discount > 0 && <tr><td>الخصم</td><td></td><td></td>
+                <td className="num">-{fmtMoney(m.discount)}</td></tr>}
+              <tr className="totals-row"><td>الصافي</td><td></td><td></td>
+                <td className="num">{fmtMoney(m.net)}</td></tr>
+              <tr><td>المدفوع</td><td></td><td></td>
+                <td className="num">{fmtMoney(m.paid)}</td></tr>
+              <tr className={m.remaining > 0 ? "gl-parent" : ""}><td>المتبقي</td><td></td><td></td>
+                <td className="num"><b>{fmtMoney(m.remaining)}</b></td></tr>
+            </tbody></table></div>
+        </article>))}
+      {!rows.length && <div className="card empty">
+        لا حركات لهذا المريض بهذا النوع والفترة — غيّر المريض أو النوع أو التاريخ.</div>}
+    </div>);
   } else if (tab === "booking-movements") {
+
     const rows = (data.bookings || []).filter((r) => inPeriod(r.booking_date))
       .sort((a, b) => String(a.booking_date).localeCompare(String(b.booking_date)) || a.id - b.id);
     const tot = rows.reduce((t, r) => ({ amount: t.amount + Number(r.amount || 0),
@@ -1393,7 +1569,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
         <tbody>{rows.map((r) => <tr key={r.id}>
           <td>{docBtn("bookings", r)}</td>
           <td>{r.booking_date}{r.booking_time ? ` ${String(r.booking_time).slice(0, 5)}` : ""}</td>
-          <td>{nameOf("patients", r.patient)}</td><td>{nameOf("clinics", r.clinic)}</td>
+          <td>{nameOf("patients", r.patient)} <button className="link-btn no-print" onClick={() => openPatientStatement(r.patient, "booking")}>كشف المريض</button></td><td>{nameOf("clinics", r.clinic)}</td>
           <td>{nameOf("doctors", r.doctor)}</td><td>{r.status || "—"}</td>
           <td>{r.payment_type || "—"}{r.payment_method ? ` — ${nameOf("payment-methods", r.payment_method)}` : ""}</td>
           {num(Number(r.amount || 0))}{num(Number(r.discount || 0))}
@@ -1430,7 +1606,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           const res = results.filter((x) => x.request === r.id);
           return <tr key={r.id}>
             <td>{docBtn("lab-requests", r)}</td><td>{r.request_date}</td>
-            <td>{nameOf("patients", r.patient)}</td><td>{nameOf("doctors", r.doctor)}</td>
+            <td>{nameOf("patients", r.patient)} <button className="link-btn no-print" onClick={() => openPatientStatement(r.patient, "lab")}>كشف المريض</button></td><td>{nameOf("doctors", r.doctor)}</td>
             <td>{its.length ? its.map((i) => `${nameOf("lab-tests", i.test)} (${fmtMoney(i.price)})`).join("، ") : "—"}</td>
             <td>{res.length ? res.map((x) =>
               `${nameOf("lab-tests", x.test)}: ${x.result || "—"}`).join("، ") : "لا نتيجة بعد"}</td>
@@ -1480,7 +1656,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           const its = items.filter((i) => i.invoice === r.id);
           return <tr key={r.id}>
             <td>{docBtn("pharmacy-invoices", r)}</td><td>{r.invoice_date}</td>
-            <td>{nameOf("patients", r.patient)}</td><td>{nameOf("doctors", r.doctor)}</td>
+            <td>{nameOf("patients", r.patient)} <button className="link-btn no-print" onClick={() => openPatientStatement(r.patient, "pharmacy")}>كشف المريض</button></td><td>{nameOf("doctors", r.doctor)}</td>
             <td>{its.length ? its.map((i) =>
               `${nameOf("medicines", i.medicine)} × ${i.quantity} (${fmtMoney(i.sale_price)})`).join("، ") : "—"}</td>
             <td>{r.payment_type || "—"}</td>

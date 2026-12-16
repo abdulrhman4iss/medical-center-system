@@ -865,3 +865,33 @@ aside{will-change:transform}
 .balance-sheet-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
 @media(max-width:900px){.balance-sheet-grid{grid-template-columns:1fr}}
 @media print{.balance-sheet-grid{grid-template-columns:1fr 1fr}}
+
+/* Patient statement: one patient, every movement, printable per movement */
+.patient-picker{display:flex;flex-wrap:wrap;gap:12px;align-items:end;padding:14px}
+.patient-picker .field{flex:1 1 240px}
+.patient-kinds{display:flex;flex-wrap:wrap;gap:8px}
+.patient-kinds button{border-radius:999px;padding:9px 16px;font-weight:800}
+.patient-kinds button.active{background:var(--grad);color:#fff;border-color:transparent}
+.patient-totals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;margin-bottom:14px}
+.patient-total{padding:13px 15px}
+.patient-total span{display:block;color:var(--muted);font-size:12.5px;font-weight:800}
+.patient-total strong{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+.patient-total.due strong{color:var(--danger)}
+.movement-card{padding:16px;margin-bottom:14px}
+.movement-head{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-start;justify-content:space-between;margin-bottom:10px}
+.movement-head b{font-size:17px}
+.movement-head small{display:block;color:var(--muted);font-weight:650;margin-top:3px;line-height:1.6}
+.movement-head-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.movement-note{display:block;color:var(--muted);font-weight:650;margin-top:2px}
+@media(max-width:760px){
+  .patient-totals{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .patient-total:last-child{grid-column:span 2}
+  .movement-card{padding:13px}
+}
+@media print{
+  .no-print{display:none!important}
+  .patient-stmt.single .movement-card:not(.print-this){display:none!important}
+  .patient-stmt.single .patient-totals,.patient-stmt.single .page-help{display:none!important}
+  .movement-card{break-inside:avoid;border:1px solid #c3d5dd}
+  .patient-total{border:1px solid #c3d5dd}
+}
