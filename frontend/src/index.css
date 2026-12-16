@@ -310,3 +310,9 @@ header{max-width:100%}
 @media(max-width:340px){
   .stats,.modules{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Modal always centered in viewport */
+body:has(.overlay){overflow:hidden}
+.overlay{position:fixed!important;inset:0!important;display:grid!important;place-items:center!important;overflow-y:auto;padding:14px}
+.modal{margin:auto;width:min(820px,calc(100vw - 28px));max-height:calc(100dvh - 28px);overflow-y:auto;overscroll-behavior:contain}
+@media(max-width:600px){.overlay{padding:10px}.modal{width:calc(100vw - 20px);max-height:calc(100dvh - 20px);border-radius:18px}}
