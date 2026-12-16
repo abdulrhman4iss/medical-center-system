@@ -270,3 +270,43 @@ tbody tr:last-child td{border-bottom:0}
 .hero-orb{animation:iconFloat 3.6s ease-in-out infinite}
 @media(hover:none){.nav:active .nav-ic,.module:active .module-ic{animation:iconPop .4s var(--ease) both}}
 @media(prefers-reduced-motion:reduce){.nav-ic,.module-ic,.stat-ic,.group-ic,.page-ic,.hero-orb{animation:none!important}}
+
+/* Responsive containment fix: animated icons never widen layout */
+html,body,#root{max-width:100%;overflow-x:hidden}
+.layout,main,aside,.card,.hero,.page-head,.page-title,.module,.stat{min-width:0;max-width:100%}
+.nav-ic,.module-ic,.stat-ic,.group-ic,.page-ic,.hero-orb,.logo{flex:0 0 auto;overflow:hidden;line-height:1}
+.nav,.group-title,.module,.stat,.page-title{overflow:hidden}
+.nav span,.module span,.stat span,.brand b,.brand small{overflow-wrap:anywhere}
+.stats{grid-template-columns:repeat(auto-fill,minmax(min(205px,100%),1fr))}
+.modules{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+.form-grid{grid-template-columns:repeat(auto-fill,minmax(min(215px,100%),1fr))}
+.table-wrap{max-width:100%;overflow-x:auto}
+header{max-width:100%}
+.hero>div{min-width:0}
+@media(max-width:900px){
+  .layout{display:block}
+  main{width:100%;margin:0}
+  aside{max-width:86vw}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hero{flex-wrap:wrap}
+}
+@media(max-width:600px){
+  .modules{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .module{width:100%}
+  .page-head{align-items:stretch}
+  .page-title{width:100%}
+  header{border-radius:20px;padding-inline:10px}
+  .theme-btn{padding-inline:10px}
+}
+@media(max-width:430px){
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .stat{padding:13px}.stat-ic{width:38px;height:38px;font-size:18px}
+  .module-ic{width:40px;height:40px;font-size:21px}
+  .nav-ic{width:32px;height:32px;font-size:17px}
+  @keyframes iconPop{0%{transform:scale(1)}50%{transform:scale(1.10) rotate(-3deg)}100%{transform:scale(1.06)}}
+  @keyframes iconPulse{0%,100%{transform:scale(1.03)}50%{transform:scale(1.08)}}
+  @keyframes iconFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-3px)}}
+}
+@media(max-width:340px){
+  .stats,.modules{grid-template-columns:minmax(0,1fr)}
+}
