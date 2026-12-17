@@ -2,6 +2,8 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ENTITIES, GROUPS } from "./entities.js";
 import { CHART_SEED } from "./seedData.js";
+import { AUTO_JOURNAL_DOCS, planAutoJournal, syncAutoJournal,
+  removeAutoJournal } from "./autoJournal.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 // Supabase (PostgreSQL) is used when both env vars are present, e.g. on
@@ -14,6 +16,22 @@ const supabaseConfigured = Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 // Complete system data: API when backend is available; otherwise the full
 // system runs on persistent browser storage with the same screens and CRUD.
 const DB_KEY = "mc-system-v1";
+// Level-6 leaves auto-journal posting relies on (mirrored in
+// supabase/schema.sql seeds): department revenue, wallet, patient
+// receivable, inventory, supplier payable.
+const AUTO_SEED_ACCOUNTS = [
+  [100, "4110101001", "إيرادات الحجوزات والعيادات — رصيد", "4110101", 6],
+  [101, "4110101002", "إيرادات المختبر والتحاليل — رصيد", "4110101", 6],
+  [102, "4110101003", "إيرادات الصيدلية — رصيد", "4110101", 6],
+  [103, "4110101004", "إيرادات الأشعة — رصيد", "4110101", 6],
+  [104, "1250101001", "ذمم مرضى وعملاء — مستحقات", "1250101", 6],
+  [105, "1210101002", "المحافظ الإلكترونية — جوالي", "1210101", 6],
+  [106, "123", "المخزون", "12", 3],
+  [107, "12301", "مخزون الأدوية والأصناف", "123", 4],
+  [108, "1230101", "مخزون الصيدلية والأصناف", "12301", 5],
+  [109, "1230101001", "مخزون الصيدلية والأصناف — رصيد", "1230101", 6],
+  [110, "2220102", "الموردون", "22201", 5],
+  [111, "2220102001", "ذمم موردين — مستحقات", "2220102", 6]];
 let localMode = false;
 let localDbCache = null;
 function seedDb() {
@@ -49,11 +67,9 @@ function seedDb() {
     bal(7,"1210101001",3,5000,0), bal(8,"1220101001",3,20000,0), bal(9,"2110101001",3,0,25000)];
   // حركات نموذجية مترابطة: حجز + مختبر/تحاليل + صيدلية، ولكل حركة قيد
   // مرحّل مصدره المستند، فيظهر أثرها في الأستاذ والميزانية العمومية.
-  db["chart-accounts"].push(
-    leaf(100, "4110101001", "إيرادات الحجوزات والعيادات — رصيد", "4110101"),
-    leaf(101, "4110101002", "إيرادات المختبر والتحاليل — رصيد", "4110101"),
-    leaf(102, "4110101003", "إيرادات الصيدلية — رصيد", "4110101"),
-    leaf(103, "4110101004", "إيرادات الأشعة — رصيد", "4110101"));
+  for (const [id, code, name, parentCode, level] of AUTO_SEED_ACCOUNTS)
+    db["chart-accounts"].push(leaf(id, code, name, parentCode, level));
+  db["payment-methods"][1].account = byCode("1210101002"); // جوالي
   db.clinics = [{ id: 1, code: "CLN-0001", name_ar: "باطنية (نموذجي)", name_en: "Internal Medicine", price: 5000, is_active: true }];
   db.doctors = [{ id: 1, code: "DOC-0001", name_ar: "طبيب نموذجي", name_en: "Sample Doctor", specialty: "باطنية", clinic: 1, is_active: true }];
   db.patients = [{ id: 1, code: "PAT-0001", name_ar: "مريض نموذجي", name_en: "Sample Patient", patient_type: "فردي", is_active: true }];
@@ -175,6 +191,14 @@ function loadDb() {
       if (!db["payment-methods"].length) db["payment-methods"] = seed["payment-methods"];
       if (!db.users.length) db.users = seed.users;
       if (!db["account-balances"].length) db["account-balances"] = seed["account-balances"];
+      for (const [, code, name, parentCode, level] of AUTO_SEED_ACCOUNTS) {
+        if (db["chart-accounts"].some((a) => a.code === code)) continue;
+        const parent = db["chart-accounts"].find((a) => a.code === parentCode);
+        db["chart-accounts"].push({ id: Math.max(0,
+          ...db["chart-accounts"].map((a) => a.id)) + 1, code, name,
+          parent: parent?.id ?? null, nature: parent?.nature || "مدين",
+          level, is_active: true });
+      }
       localStorage.setItem(DB_KEY, JSON.stringify(db));
       localDbCache = db;
       return db;
@@ -733,6 +757,92 @@ const fmtMoney = (v) => Number(v || 0).toLocaleString("en-US",
 
 const optionsCache = new Map(), optionsInflight = new Map();
 const pageCache = new Map(); let dashCache = null;
+// Automatic journal posting (autoJournal.js): one balanced, posted,
+// linked entry per saved document; updated on re-save, removed on
+// cancel/delete. Runs through request() so Supabase, Django and the
+// local fallback all behave the same.
+const journalApi = {
+  list: async (ep) => listOf(await request(`/${ep}/?page_size=500`)),
+  create: (ep, body) => request(`/${ep}/`,
+    { method: "POST", body: JSON.stringify(body) }),
+  update: (ep, id, body) => request(`/${ep}/${id}/`,
+    { method: "PATCH", body: JSON.stringify(body) }),
+  remove: (ep, id) => request(`/${ep}/${id}/`, { method: "DELETE" }),
+};
+async function autoJournalRefs() {
+  const get = async (ep) => {
+    const cached = optionsCache.get(ep) || pageCache.get(ep);
+    if (cached) return cached;
+    const rows = listOf(await request(`/${ep}/?page_size=500`)
+      .catch(() => ({ results: [] })));
+    if (rows.length) optionsCache.set(ep, rows);
+    return rows;
+  };
+  const [chart, paymentMethods, insuranceCompanies, customers, suppliers,
+    currencies] = await Promise.all(["chart-accounts", "payment-methods",
+    "insurance-companies", "customers", "suppliers", "currencies"].map(get));
+  return { chart, paymentMethods, insuranceCompanies, customers, suppliers,
+    currencies };
+}
+const clearJournalCaches = () => {
+  for (const ep of ["journal-entries", "journal-lines"]) {
+    pageCache.delete(ep); optionsCache.delete(ep); rowsCache.delete(ep);
+  }
+};
+async function syncDocJournal(endpoint, doc) {
+  const result = await syncAutoJournal(journalApi, endpoint, doc,
+    await autoJournalRefs());
+  clearJournalCaches();
+  return result;
+}
+async function removeDocJournal(endpoint, docId) {
+  const removed = await removeAutoJournal(journalApi, endpoint, docId);
+  if (removed) clearJournalCaches();
+  return removed;
+}
+// Standalone invoice-line screens: recalculate the parent header from its
+// lines, then re-post its automatic journal entry from the new totals.
+const CHILD_PARENT = {
+  "booking-items": ["bookings", "booking", "clinic", "price"],
+  "radiology-request-items": ["radiology-requests", "request", "service", "price"],
+  "lab-request-items": ["lab-requests", "request", "test", "price"],
+  "pharmacy-invoice-items": ["pharmacy-invoices", "invoice", "medicine", "sale_price"],
+  "purchase-invoice-items": ["purchase-invoices", "invoice", "item", "purchase_price"] };
+async function recalcParentDoc(childEndpoint, parentId) {
+  const cfg = CHILD_PARENT[childEndpoint];
+  if (!cfg || !parentId) return null;
+  const [parentEp, parentKey, , priceKey] = cfg;
+  const siblings = listOf(await childRequest(
+    `/${childEndpoint}/?page_size=500`, {}, true) || { results: [] })
+    .filter((r) => Number(r[parentKey]) === Number(parentId));
+  const subtotal = siblings.reduce((t, r) =>
+    t + Number(r.quantity ?? 1) * Number(r[priceKey] || 0), 0);
+  const parents = optionsCache.get(parentEp) || pageCache.get(parentEp) ||
+    listOf(await request(`/${parentEp}/?page_size=500`));
+  const parent = parents.find((r) => Number(r.id) === Number(parentId));
+  if (!parent) return null;
+  const discount = Number(parent.discount || 0);
+  const tax = parentEp === "purchase-invoices"
+    ? siblings.reduce((t, r) => t + Number(r.tax || 0), 0) : 0;
+  const net = Math.max(0, subtotal - discount + tax);
+  const patch = parentEp === "bookings"
+    ? { amount: subtotal, net_amount: net }
+    : parentEp === "radiology-requests"
+      ? { price: subtotal, net_amount: net,
+          remaining_amount: Math.max(0, net - Number(parent.paid_amount || 0)) }
+      : { total_amount: subtotal, net_amount: net,
+          ...(parentEp === "purchase-invoices" ? { tax } : {}) };
+  await request(`/${parentEp}/${parentId}/`,
+    { method: "PATCH", body: JSON.stringify(patch) });
+  pageCache.delete(parentEp); optionsCache.delete(parentEp);
+  rowsCache.delete(parentEp);
+  const stockEp = { "pharmacy-invoice-items": "medicines",
+    "purchase-invoice-items": "items" }[childEndpoint];
+  if (stockEp) { pageCache.delete(stockEp);
+    optionsCache.delete(stockEp); rowsCache.delete(stockEp); }
+  await syncDocJournal(parentEp, { ...parent, ...patch });
+  return { parentEp, parent, patch };
+}
 function prefetchIdle(){
   const run=()=>["account-balances","chart-accounts","currencies","fiscal-years","payment-methods","customers"]
     .forEach(ep=>{ if(!pageCache.has(ep)) request(`/${ep}/?page_size=500`)
@@ -1410,6 +1520,13 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         setError("رقم المصدر غير موجود في مستندات هذا النوع — تحقق من الرقم"); return; }
     }
     delete body.user_number;
+    if (AUTO_JOURNAL_DOCS[entity.endpoint]) {
+      try {
+        planAutoJournal(entity.endpoint,
+          { ...editing, ...body, id: editing.id || 0 },
+          await autoJournalRefs());
+      } catch (err) { setError(err.message); return; }
+    }
     const isEdit = Boolean(editing.id);
     const prevRows = allRows, prevEditing = editing;
     const tempId = isEdit ? editing.id : -Date.now();
@@ -1483,44 +1600,19 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         rowsCache.delete("journal-lines");
       }
       // Standalone line screens: recalculate the parent header so totals
-      // never go stale when a line is added/edited outside the invoice.
-      const CHILD_PARENT = {
-        "booking-items": ["bookings", "booking", "clinic", "price"],
-        "radiology-request-items": ["radiology-requests", "request", "service", "price"],
-        "lab-request-items": ["lab-requests", "request", "test", "price"],
-        "pharmacy-invoice-items": ["pharmacy-invoices", "invoice", "medicine", "sale_price"],
-        "purchase-invoice-items": ["purchase-invoices", "invoice", "item", "purchase_price"] };
+      // never go stale, and re-post its automatic journal entry.
+      let journalError = null;
       if (CHILD_PARENT[entity.endpoint]) {
-        const [parentEp, parentKey, , priceKey] = CHILD_PARENT[entity.endpoint];
-        const parentId = Number(saved?.[parentKey] || body[parentKey]);
-        const siblings = listOf(await childRequest(
-          `/${entity.endpoint}/?page_size=500`, {}, true) || { results: [] })
-          .filter((r) => Number(r[parentKey]) === parentId);
-        const subtotal = siblings.reduce((t, r) =>
-          t + Number(r.quantity ?? 1) * Number(r[priceKey] || 0), 0);
-        const parents = await relRows(parentEp);
-        const parent = parents.find((r) => r.id === parentId);
-        if (parent) {
-          const discount = Number(parent.discount || 0);
-          const tax = parentEp === "purchase-invoices"
-            ? siblings.reduce((t, r) => t + Number(r.tax || 0), 0) : 0;
-          const net = Math.max(0, subtotal - discount + tax);
-          const patch = parentEp === "bookings"
-            ? { amount: subtotal, net_amount: net }
-            : parentEp === "radiology-requests"
-              ? { price: subtotal, net_amount: net,
-                  remaining_amount: Math.max(0, net - Number(parent.paid_amount || 0)) }
-              : { total_amount: subtotal, net_amount: net,
-                  ...(parentEp === "purchase-invoices" ? { tax } : {}) };
-          await request(`/${parentEp}/${parentId}/`,
-            { method: "PATCH", body: JSON.stringify(patch) });
-          pageCache.delete(parentEp); optionsCache.delete(parentEp);
-          rowsCache.delete(parentEp);
-          const stockEp = { "pharmacy-invoice-items": "medicines",
-            "purchase-invoice-items": "items" }[entity.endpoint];
-          if (stockEp) { pageCache.delete(stockEp);
-            optionsCache.delete(stockEp); rowsCache.delete(stockEp); }
-        }
+        const parentId = Number(saved?.[CHILD_PARENT[entity.endpoint][1]] ||
+          body[CHILD_PARENT[entity.endpoint][1]]);
+        try { await recalcParentDoc(entity.endpoint, parentId); }
+        catch (err) { journalError = err; }
+      }
+      // Automatic balanced journal entry for the saved document itself:
+      // created once, updated on re-save, removed when cancelled/zero.
+      if (AUTO_JOURNAL_DOCS[entity.endpoint] && saved?.id) {
+        try { await syncDocJournal(entity.endpoint, { ...body, ...saved }); }
+        catch (err) { journalError = err; }
       }
       setAllRows((rs) => { const n=rs.map((r) =>
         r.id === tempId ? { ...optimistic, ...saved } : r);
@@ -1529,6 +1621,12 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         optionsCache.set(entity.endpoint, isEdit
           ? optionsCache.get(entity.endpoint).map((r) => r.id === saved.id ? { ...r, ...saved } : r)
           : [saved, ...optionsCache.get(entity.endpoint)]);
+      if (journalError) {
+        // The document itself is saved; keep the form open so re-saving
+        // retries the (idempotent) journal posting.
+        setError(`حُفظ المستند لكن تعذر إنشاء/تحديث القيد التلقائي: ${journalError.message} — أعد حفظ المستند لإعادة المحاولة`);
+        return;
+      }
       setEditing(null);
       setError("");
       notify(isEdit ? "تم حفظ التعديل" : "تمت الإضافة");
@@ -1549,9 +1647,15 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     }
     setConfirmDeleteId(null);
     const prevRows = allRows;
+    let removedJournal = 0;
     setAllRows((rs) => { const n=rs.filter((r) => r.id !== row.id);
       pageCache.set(entity.endpoint,n); return n; });
     try {
+      // The linked journal entry goes first: if the document delete then
+      // fails (related records), re-saving the document recreates its
+      // entry, instead of leaving an orphan posted entry in the GL.
+      if (AUTO_JOURNAL_DOCS[entity.endpoint])
+        removedJournal = await removeDocJournal(entity.endpoint, row.id);
       await request(`/${entity.endpoint}/${row.id}/`, { method: "DELETE" });
       if (optionsCache.has(entity.endpoint))
         optionsCache.set(entity.endpoint,
@@ -1567,10 +1671,20 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         "purchase-invoices": "purchase-invoice-items" }[entity.endpoint];
       if (childEp) { pageCache.delete(childEp);
         optionsCache.delete(childEp); rowsCache.delete(childEp); }
+      if (CHILD_PARENT[entity.endpoint]) {
+        const parentId = Number(row[CHILD_PARENT[entity.endpoint][1]]);
+        try { await recalcParentDoc(entity.endpoint, parentId); }
+        catch (err) {
+          setError(`حُذف البند لكن تعذر تحديث إجمالي/قيد المستند الأب: ${err.message} — أعد حفظ المستند الأب لإعادة المحاولة`);
+          return;
+        }
+      }
       notify("تم الحذف");
     } catch (err) {
       setAllRows(prevRows); pageCache.set(entity.endpoint,prevRows);
-      setError(err.message);
+      setError(removedJournal
+        ? `${err.message} — حُذف القيد المرتبط قبل محاولة حذف المستند؛ أعد حفظ المستند لإعادة إنشاء قيده التلقائي`
+        : err.message);
     }
   };
 
