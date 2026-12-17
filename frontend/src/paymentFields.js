@@ -20,8 +20,10 @@ export function visibleField(endpoint, name, form = {}) {
   if (name === "customer") return type === "آجل";
   if (name === "wallet_account") return type === "محفظة";
   if (name === "payment_method")
-    // Cash/wallet always; credit/insurance only for the paid part.
-    return ["نقدًا", "محفظة"].includes(type) ||
+    // Cash/wallet/insurance always (insurance = how the patient share is
+    // paid, same in booking/lab/radiology/pharmacy); credit only when a
+    // partial amount is actually paid.
+    return ["نقدًا", "محفظة", "تأمين"].includes(type) ||
       Number(form.paid_amount || 0) > 0;
   return true;
 }
@@ -45,7 +47,7 @@ export function cleanPaymentBody(endpoint, body) {
   if (out.payment_type !== "آجل" && "customer" in out) out.customer = null;
   if (out.payment_type !== "محفظة" && "wallet_account" in out)
     out.wallet_account = null;
-  if (!["نقدًا", "محفظة"].includes(out.payment_type) &&
+  if (!["نقدًا", "محفظة", "تأمين"].includes(out.payment_type) &&
       !(Number(out.paid_amount || 0) > 0) && "payment_method" in out)
     out.payment_method = null;
   return out;
@@ -80,6 +82,11 @@ export function validatePayment(endpoint, form = {}) {
   if (["نقدًا", "محفظة"].includes(form.payment_type) && !form.payment_method)
     return form.payment_type === "محفظة"
       ? "اختر حساب المحفظة (طريقة الدفع)" : "اختر طريقة الدفع النقدية";
+  if (["تأمين", "آجل"].includes(form.payment_type) &&
+      Number(form.paid_amount || 0) > 0 && !form.payment_method)
+    return form.payment_type === "تأمين"
+      ? "اختر طريقة دفع حصة المريض (صندوق/محفظة/بنك)"
+      : "اختر طريقة دفع المبلغ المدفوع جزئيًا";
   return "";
 }
 

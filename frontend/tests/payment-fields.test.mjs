@@ -17,6 +17,20 @@ ok(!visibleField("purchase-invoices", "insurance_company", { payment_type: "آج
 for (const f of ["insurance_company", "insured_person", "insurance_card_number", "insurance_pay_rate"])
   ok(visibleField("radiology-requests", f, { payment_type: "تأمين" }), f);
 ok(!visibleField("radiology-requests", "customer", { payment_type: "تأمين" }));
+// insurance: payment method (patient share) visible in EVERY document,
+// booking included, even before paid_amount is typed
+for (const ep of ["bookings", "lab-requests", "pharmacy-invoices",
+                  "radiology-requests"])
+  ok(visibleField(ep, "payment_method",
+    { payment_type: "تأمين", paid_amount: 0 }), ep);
+ok(cleanPaymentBody("bookings", { payment_type: "تأمين", payment_method: 2,
+  paid_amount: 0 }).payment_method === 2);
+ok(validatePayment("bookings", { payment_type: "تأمين", insurance_company: 1,
+  insured_person: 2, insurance_card_number: "C1", insurance_pay_rate: 80,
+  paid_amount: 1000 }).includes("حصة المريض"));
+ok(validatePayment("bookings", { payment_type: "تأمين", insurance_company: 1,
+  insured_person: 2, insurance_card_number: "C1", insurance_pay_rate: 80,
+  paid_amount: 1000, payment_method: 2 }) === "");
 ok(visibleField("radiology-requests", "wallet_account", { payment_type: "محفظة" }));
 ok(!visibleField("radiology-requests", "wallet_account", { payment_type: "نقدًا" }));
 // patient form

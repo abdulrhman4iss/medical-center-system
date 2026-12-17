@@ -48,6 +48,18 @@ def clean_payment_fields(obj):
             raise ValidationError("المؤمّن عليه لا يتبع شركة التأمين المختارة")
     if getattr(obj, "payment_type", None) != "آجل" and hasattr(obj, "customer"):
         obj.customer = None
+    # Same rule as the frontend for every document (booking included):
+    # an insurance patient share / partial credit payment must name how
+    # it was paid (صندوق/محفظة/بنك); with nothing paid, no stale method.
+    paid = getattr(obj, "paid_amount", None) or 0
+    if obj.payment_type in ("تأمين", "آجل") and paid > 0 \
+            and not getattr(obj, "payment_method_id", None):
+        raise ValidationError(
+            "اختر طريقة دفع حصة المريض (صندوق/محفظة/بنك)"
+            if obj.payment_type == "تأمين"
+            else "اختر طريقة دفع المبلغ المدفوع جزئيًا")
+    if obj.payment_type not in ("نقدًا", "محفظة", "تأمين") and not paid > 0:
+        obj.payment_method = None
 
 
 class TimeStamped(models.Model):
