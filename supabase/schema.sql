@@ -1424,6 +1424,33 @@ insert into public.chart_accounts (code, name, parent, level, nature) values ('1
 insert into public.chart_accounts (code, name, parent, level, nature) values ('1210101001', 'الصندوق الرئيسي — رصيد', (select id from public.chart_accounts where code = '1210101'), 6, 'مدين') on conflict (code) do nothing;
 insert into public.chart_accounts (code, name, parent, level, nature) values ('1220101001', 'البنوك — رصيد', (select id from public.chart_accounts where code = '1220101'), 6, 'مدين') on conflict (code) do nothing;
 insert into public.chart_accounts (code, name, parent, level, nature) values ('2110101001', 'رأس المال — رصيد', (select id from public.chart_accounts where code = '2110101'), 6, 'دائن') on conflict (code) do nothing;
+-- Level-6 leaves for automatic journal posting (frontend/src/autoJournal.js):
+-- department revenue, wallet, patient receivable, inventory, supplier
+-- payable. Posting itself runs in the frontend through the REST API (one
+-- balanced linked entry per document, updated on re-save, removed on
+-- cancel/delete) so there are deliberately NO posting triggers here --
+-- adding them would double-post every document.
+insert into public.chart_accounts (code, name, parent, level, nature) values ('4110101001', 'إيرادات الحجوزات والعيادات — رصيد', (select id from public.chart_accounts where code = '4110101'), 6, 'دائن') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('4110101002', 'إيرادات المختبر والتحاليل — رصيد', (select id from public.chart_accounts where code = '4110101'), 6, 'دائن') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('4110101003', 'إيرادات الصيدلية — رصيد', (select id from public.chart_accounts where code = '4110101'), 6, 'دائن') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('4110101004', 'إيرادات الأشعة — رصيد', (select id from public.chart_accounts where code = '4110101'), 6, 'دائن') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1210101002', 'المحافظ الإلكترونية — جوالي', (select id from public.chart_accounts where code = '1210101'), 6, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1250101001', 'ذمم مرضى وعملاء — مستحقات', (select id from public.chart_accounts where code = '1250101'), 6, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('123', 'المخزون', (select id from public.chart_accounts where code = '12'), 3, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('12301', 'مخزون الأدوية والأصناف', (select id from public.chart_accounts where code = '123'), 4, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1230101', 'مخزون الصيدلية والأصناف', (select id from public.chart_accounts where code = '12301'), 5, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('1230101001', 'مخزون الصيدلية والأصناف — رصيد', (select id from public.chart_accounts where code = '1230101'), 6, 'مدين') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('2220102', 'الموردون', (select id from public.chart_accounts where code = '22201'), 5, 'دائن') on conflict (code) do nothing;
+insert into public.chart_accounts (code, name, parent, level, nature) values ('2220102001', 'ذمم موردين — مستحقات', (select id from public.chart_accounts where code = '2220102'), 6, 'دائن') on conflict (code) do nothing;
+-- Point the seeded payment methods at level-6 leaves (they were seeded
+-- against level-5/level-3 parents, which journal lines may not use).
+-- Only rows still holding the original seed values are moved.
+update public.payment_methods set account = (select id from public.chart_accounts where code = '1210101001')
+where code = '1' and account = (select id from public.chart_accounts where code = '1210101');
+update public.payment_methods set account = (select id from public.chart_accounts where code = '1220101001')
+where code = '3' and account = (select id from public.chart_accounts where code = '122');
+update public.payment_methods set account = (select id from public.chart_accounts where code = '1210101002')
+where code = '2' and account is null;
 -- Move earlier sample balances from level-5 parents to their level-6 leaves.
 update public.account_balances b set account = leaf.id
 from public.chart_accounts old_account
