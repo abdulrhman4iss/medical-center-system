@@ -15,16 +15,16 @@
 export const AUTO_JOURNAL_DOCS = {
   bookings: { sourceType: "حجز واستقبال", dateField: "booking_date",
     revenueCode: "4110101001", revenueLabel: "إيرادات الحجوزات والعيادات",
-    cancelled: ["ملغي"] },
+    cancelled: ["ملغي"], pending: ["بانتظار تأكيد الدفع", "حجز"] },
   "lab-requests": { sourceType: "طلب مختبر", dateField: "request_date",
     revenueCode: "4110101002", revenueLabel: "إيرادات المختبر والتحاليل",
-    cancelled: ["أُلغي"] },
+    cancelled: ["أُلغي"], pending: ["بانتظار تأكيد الدفع"] },
   "pharmacy-invoices": { sourceType: "فاتورة صيدلية", dateField: "invoice_date",
     revenueCode: "4110101003", revenueLabel: "إيرادات الصيدلية",
-    cancelled: ["ملغاة", "مرتجعة"] },
+    cancelled: ["ملغاة", "مرتجعة"], pending: ["بانتظار تأكيد الدفع", "جاهزة للصرف"] },
   "radiology-requests": { sourceType: "طلب أشعة", dateField: "request_date",
     revenueCode: "4110101004", revenueLabel: "إيرادات الأشعة",
-    cancelled: ["أُلغي"] },
+    cancelled: ["أُلغي"], pending: ["بانتظار تأكيد الدفع"] },
   "purchase-invoices": { sourceType: "فاتورة شراء", dateField: "invoice_date",
     cancelled: [] },
 };
@@ -149,7 +149,14 @@ export function planAutoJournal(endpoint, doc, refs = {}) {
   const cfg = AUTO_JOURNAL_DOCS[endpoint];
   if (!cfg) return null;
   const net = docNet(endpoint, doc);
-  if (isCancelledDoc(endpoint, doc) || !(net > 0))
+  // Workflow orders post only after payment confirmation (pharmacy also
+  // only once dispensed), so pending routing never inflates revenue/GL.
+  if (isCancelledDoc(endpoint, doc) || !(net > 0) ||
+      (cfg.pending || []).includes(String(doc.status || "").trim()) ||
+      (endpoint !== "purchase-invoices" &&
+       doc.payment_confirmed === false &&
+       ["بانتظار تأكيد الدفع", "حجز", "تحت الطلب", "جاهزة للصرف"]
+         .includes(String(doc.status || "").trim())))
     return { action: "remove", net };
   const chart = refs.chart || [];
   const paid = Math.min(net, Math.max(0, round2(doc.paid_amount)));

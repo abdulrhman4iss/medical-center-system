@@ -906,6 +906,61 @@ alter table public.lab_requests add column if not exists insured_person bigint r
 alter table public.lab_requests add column if not exists insurance_card_number varchar(60) default '' not null;
 alter table public.pharmacy_invoices add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
 alter table public.pharmacy_invoices add column if not exists insurance_card_number varchar(60) default '' not null;
+-- Connected workflow: reception -> payment confirmation -> doctor ->
+-- lab/radiology/pharmacy orders linked to the booking -> payment
+-- confirmation -> execution/dispensing -> back to doctor.
+alter table public.bookings add column if not exists payment_confirmed boolean default false not null;
+alter table public.lab_requests add column if not exists booking bigint references public.bookings(id) on delete restrict;
+alter table public.lab_requests add column if not exists payment_confirmed boolean default false not null;
+alter table public.radiology_requests add column if not exists booking bigint references public.bookings(id) on delete restrict;
+alter table public.radiology_requests add column if not exists payment_confirmed boolean default false not null;
+alter table public.pharmacy_invoices add column if not exists booking bigint references public.bookings(id) on delete restrict;
+alter table public.pharmacy_invoices add column if not exists payment_confirmed boolean default false not null;
+alter table public.bookings alter column status type varchar(30);
+alter table public.lab_requests alter column status type varchar(30);
+alter table public.radiology_requests alter column status type varchar(30);
+alter table public.pharmacy_invoices alter column status type varchar(30);
+alter table public.bookings alter column status set default 'بانتظار تأكيد الدفع';
+alter table public.lab_requests alter column status set default 'بانتظار تأكيد الدفع';
+alter table public.radiology_requests alter column status set default 'بانتظار تأكيد الدفع';
+alter table public.pharmacy_invoices alter column status set default 'بانتظار تأكيد الدفع';
+-- Legacy routed/executed documents were implicitly payment-confirmed.
+update public.bookings set payment_confirmed = true
+ where status in ('عند الطبيب', 'الصيدلية', 'الأشعة', 'المختبر',
+                  'بانتظار النتائج', 'عودة للطبيب', 'استكمال');
+update public.lab_requests set payment_confirmed = true
+ where status in ('جاهز للتنفيذ', 'نُفّذ');
+update public.radiology_requests set payment_confirmed = true
+ where status in ('جاهز للتنفيذ', 'نُفّذ');
+update public.pharmacy_invoices set payment_confirmed = true
+ where status in ('جاهزة للصرف', 'مصروفة');
+alter table public.bookings drop constraint if exists bookings_check_7;
+alter table public.bookings drop constraint if exists bookings_workflow_status;
+alter table public.bookings add constraint bookings_workflow_status check (
+  status in ('بانتظار تأكيد الدفع', 'حجز', 'عند الطبيب', 'الصيدلية',
+             'الأشعة', 'المختبر', 'بانتظار النتائج', 'عودة للطبيب',
+             'استكمال', 'ملغي')
+  and (status not in ('عند الطبيب', 'عودة للطبيب') or payment_confirmed));
+alter table public.radiology_requests drop constraint if exists radiology_requests_check_5;
+alter table public.radiology_requests drop constraint if exists radiology_workflow_status;
+alter table public.radiology_requests add constraint radiology_workflow_status check (
+  status in ('بانتظار تأكيد الدفع', 'تحت الطلب', 'جاهز للتنفيذ',
+             'نُفّذ', 'أُلغي')
+  and (status <> 'نُفّذ' or payment_confirmed));
+alter table public.lab_requests drop constraint if exists lab_workflow_status;
+alter table public.lab_requests add constraint lab_workflow_status check (
+  status in ('بانتظار تأكيد الدفع', 'تحت الطلب', 'جاهز للتنفيذ',
+             'نُفّذ', 'أُلغي')
+  and (status <> 'نُفّذ' or payment_confirmed));
+alter table public.pharmacy_invoices drop constraint if exists pharmacy_workflow_status;
+alter table public.pharmacy_invoices add constraint pharmacy_workflow_status check (
+  status in ('بانتظار تأكيد الدفع', 'جاهزة للصرف', 'مصروفة',
+             'مرتجعة', 'ملغاة')
+  and (status <> 'مصروفة' or payment_confirmed));
+create index if not exists lab_requests_booking_idx on public.lab_requests (booking);
+create index if not exists radiology_requests_booking_idx on public.radiology_requests (booking);
+create index if not exists pharmacy_invoices_booking_idx on public.pharmacy_invoices (booking);
+create index if not exists bookings_workflow_idx on public.bookings (status, payment_confirmed);
 -- Medicine packaging units: كرتون > باكت > شريط > حبة > نص حبة.
 -- Stock (medicines.quantity) and prices are per باكت; a pharmacy line's
 -- unit converts to packets in the inventory triggers below.

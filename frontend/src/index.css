@@ -216,7 +216,7 @@ tbody tr:last-child td{border-bottom:0}
 .check{display:flex;gap:9px;align-items:center;padding-top:27px;font-weight:700;color:var(--text)}
 .check input{width:20px;height:20px;accent-color:var(--teal)}
 .modal-actions{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap}
-.toast{position:fixed;bottom:22px;inset-inline-start:22px;z-index:70;color:#fff;font-weight:800;
+.toast{pointer-events:none;position:fixed;bottom:22px;inset-inline-start:22px;z-index:70;color:#fff;font-weight:800;
   background:linear-gradient(135deg,#10455a,#0e7c86);padding:13px 24px;border-radius:999px;
   box-shadow:var(--shadow-lg);animation:up .32s var(--ease)}
 .scrim{display:none}
@@ -963,3 +963,14 @@ aside{will-change:transform}
   .reports-page .table-wrap td .link-btn{max-width:100%;white-space:normal;overflow-wrap:anywhere;word-break:break-word;text-align:start}
   .reports-page .table-wrap td::before{flex:0 1 auto;min-width:0}
 }
+
+/* Connected workflow queues */
+.workflow-hint{color:var(--muted);font-weight:650;margin:-4px 0 12px;line-height:1.7}
+.workflow-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr));gap:12px}
+.workflow-card{padding:16px;min-width:0}
+.workflow-card p{margin:7px 0;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
+.workflow-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.workflow-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.workflow-actions button{min-height:40px}
+.workflow-empty{padding:18px;color:var(--muted);font-weight:700}
+@media(max-width:560px){.workflow-actions button{flex:1 1 140px}}

@@ -9,6 +9,10 @@ import { visibleField, cleanPaymentBody, validatePayment,
 import { MEDICINE_UNITS, unitPrice, medicinePrices, lineStockPackets,
   formatStock, validateMedicineStructure } from "./medicineUnits.js";
 import { linkedPatientIds, groupPatients } from "./doctorPatients.js";
+import { PENDING_PAYMENT, ORDER_ENDPOINTS, awaitingPayment, buildQueues,
+  bookingStatusAfterOrder, canDoctorOrder, confirmPaymentPatch, docNet,
+  orderPrefill, patientDue, paymentConfirmed, validateWorkflow }
+  from "./workflow.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 // Supabase (PostgreSQL) is used when both env vars are present, e.g. on
@@ -79,13 +83,13 @@ function seedDb() {
   db.doctors = [{ id: 1, code: "DOC-0001", name_ar: "طبيب نموذجي", name_en: "Sample Doctor", specialty: "باطنية", clinic: 1, is_active: true }];
   db.patients = [{ id: 1, code: "PAT-0001", name_ar: "مريض نموذجي", name_en: "Sample Patient", patient_type: "فردي", is_active: true }];
   db.bookings = [
-    { id: 1, code: "BKG-0001", booking_date: "2026-12-16", booking_time: "10:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 1, amount: 5000, discount: 0, insurance_pay_rate: 0, net_amount: 5000, status: "استكمال", initial_diagnosis: "حركة نموذجية — باطنية", is_active: true },
-    { id: 2, code: "BKG-0002", booking_date: "2026-12-16", booking_time: "11:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 2, amount: 5000, discount: 500, insurance_pay_rate: 0, net_amount: 4500, status: "استكمال", initial_diagnosis: "حركة نموذجية — مراجعة", is_active: true }];
+    { id: 1, code: "BKG-0001", booking_date: "2026-12-16", booking_time: "10:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 1, amount: 5000, discount: 0, insurance_pay_rate: 0, net_amount: 5000, status: "استكمال", payment_confirmed: true, initial_diagnosis: "حركة نموذجية — باطنية", is_active: true },
+    { id: 2, code: "BKG-0002", booking_date: "2026-12-16", booking_time: "11:00", clinic: 1, doctor: 1, patient: 1, payment_method: 1, payment_type: "نقدًا", entry_number: 2, amount: 5000, discount: 500, insurance_pay_rate: 0, net_amount: 4500, status: "استكمال", payment_confirmed: true, initial_diagnosis: "حركة نموذجية — مراجعة", is_active: true }];
   db["lab-groups"] = [{ id: 1, code: "LGR-0001", name_ar: "تحاليل الدم (نموذجي)", name_en: "Blood Tests", group_type: "مختبر", is_active: true }];
   db["lab-tests"] = [
     { id: 1, code: "LAB-0001", barcode: "LAB-BC-0001", name_ar: "صورة دم كاملة", name_en: "CBC", price: 3000, sample_type: "دم", normal_range: "حسب العمر والجنس", group: 1, is_active: true },
     { id: 2, code: "LAB-0002", barcode: "LAB-BC-0002", name_ar: "سكر صائم", name_en: "FBS", price: 1500, sample_type: "دم", normal_range: "70-99 mg/dL", group: 1, is_active: true }];
-  db["lab-requests"] = [{ id: 1, code: "LREQ-0001", request_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 4500, discount: 0, insurance_pay_rate: 0, net_amount: 4500, is_active: true }];
+  db["lab-requests"] = [{ id: 1, code: "LREQ-0001", booking: 1, request_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 4500, discount: 0, insurance_pay_rate: 0, net_amount: 4500, paid_amount: 4500, payment_confirmed: true, status: "نُفّذ", is_active: true }];
   db["lab-request-items"] = [
     { id: 1, request: 1, test: 1, barcode: "LAB-BC-0001", quantity: 1, price: 3000 },
     { id: 2, request: 1, test: 2, barcode: "LAB-BC-0002", quantity: 1, price: 1500 }];
@@ -100,8 +104,8 @@ function seedDb() {
   db["medicine-categories"] = [{ id: 1, code: "MCAT-0001", name_ar: "أقراص", name_en: "Tablets", is_active: true }];
   db.medicines = [{ id: 1, code: "MED-0001", barcode: "MED-BC-0001", group: 1, category: 1, name_ar: "انفيناك", name_en: "Infinac", dosage_form: "أقراص", concentration: "50mg", packets_per_carton: 10, strips_per_packet: 2, pills_per_strip: 10, purchase_price: 500, sale_price: 750, quantity: 20, supplier: null, is_active: true }];
   db["pharmacy-invoices"] = [
-    { id: 1, code: "PHINV-0001", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 750, discount: 0, insurance_pay_rate: 0, net_amount: 750, is_active: true },
-    { id: 2, code: "PHINV-0002", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 1500, discount: 0, insurance_pay_rate: 0, net_amount: 1500, is_active: true }];
+    { id: 1, code: "PHINV-0001", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 750, discount: 0, insurance_pay_rate: 0, net_amount: 750, paid_amount: 750, payment_confirmed: true, status: "مصروفة", is_active: true },
+    { id: 2, code: "PHINV-0002", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 1500, discount: 0, insurance_pay_rate: 0, net_amount: 1500, paid_amount: 1500, payment_confirmed: true, status: "مصروفة", is_active: true }];
   db["pharmacy-invoice-items"] = [
     { id: 1, invoice: 1, medicine: 1, barcode: "MED-BC-0001", quantity: 1, unit: "باكت", sale_price: 750 },
     { id: 2, invoice: 2, medicine: 1, barcode: "MED-BC-0001", quantity: 2, unit: "باكت", sale_price: 750 }];
@@ -120,10 +124,10 @@ function seedDb() {
   db.patients.push({ id: 2, code: "PAT-0002", name_ar: "عماد (مريض تأمين نموذجي)",
     name_en: "Emad (sample insured)", patient_type: "تأمين",
     insured_person: 1, insurance_card_number: "CARD-0001", is_active: true });
-  db["lab-requests"].push({ id: 2, code: "LREQ-0002", request_date: "2026-12-16",
+  db["lab-requests"].push({ id: 2, code: "LREQ-0002", booking: 1, request_date: "2026-12-16",
     doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001",
     payment_method: 1, total_amount: 4500, discount: 0, insurance_pay_rate: 80,
-    net_amount: 4500, paid_amount: 900, status: "نُفّذ",
+    net_amount: 4500, paid_amount: 900, payment_confirmed: true, status: "نُفّذ",
     notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
   db["lab-request-items"].push(
     { id: 3, request: 2, test: 1, barcode: "LAB-BC-0001", quantity: 1, price: 3000 },
@@ -135,19 +139,19 @@ function seedDb() {
       normal_range: "70-99 mg/dL", executed_doctor: 1, result_date: "2026-12-16" });
   db["radiology-services"] = [{ id: 1, code: "RAD-0001", name_ar: "أشعة صدر (نموذجية)",
     name_en: "Chest X-Ray", device_type: "X-Ray", price: 10000, is_active: true }];
-  db["radiology-requests"] = [{ id: 1, code: "RREQ-0001", request_date: "2026-12-16",
+  db["radiology-requests"] = [{ id: 1, code: "RREQ-0001", booking: 1, request_date: "2026-12-16",
     doctor: 1, patient: 2, service: 1, price: 10000, payment_type: "تأمين",
     discount: 0, net_amount: 10000, paid_amount: 2000, remaining_amount: 8000,
-    status: "نُفّذ", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001", payment_method: 1,
+    payment_confirmed: true, status: "نُفّذ", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001", payment_method: 1,
     insurance_pay_rate: 80, notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true }];
   db["radiology-request-items"] = [{ id: 1, request: 1, service: 1, quantity: 1, price: 10000 }];
   db["radiology-results"] = [{ id: 1, request: 1,
     result: "نتيجة أشعة نموذجية — لا ملاحظات", executed_doctor: 1,
     result_date: "2026-12-16" }];
-  db["pharmacy-invoices"].push({ id: 3, code: "PHINV-0003", invoice_date: "2026-12-16",
+  db["pharmacy-invoices"].push({ id: 3, code: "PHINV-0003", booking: 1, invoice_date: "2026-12-16",
     doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001",
     payment_method: 1, total_amount: 1500, discount: 0, insurance_pay_rate: 80,
-    net_amount: 1500, paid_amount: 300, status: "مصروفة",
+    net_amount: 1500, paid_amount: 300, payment_confirmed: true, status: "مصروفة",
     notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
   db["pharmacy-invoice-items"].push(
     { id: 3, invoice: 3, medicine: 1, barcode: "MED-BC-0001", quantity: 2, unit: "باكت", sale_price: 750 });
@@ -1284,6 +1288,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     }
     if (entity.endpoint === "pharmacy-invoice-items" && !initial.unit)
       initial.unit = "باكت";
+    if (!row && ["bookings", ...ORDER_ENDPOINTS].includes(entity.endpoint))
+      initial.status = PENDING_PAYMENT;
     setForm(initial);
     setDeletedLineIds([]);
     setLinesLoadFailed(false);
@@ -1526,6 +1532,19 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         }
       }
     }
+    if (["lab-results", "radiology-results"].includes(entity.endpoint)) {
+      const reqEp = entity.endpoint === "lab-results"
+        ? "lab-requests" : "radiology-requests";
+      const reqs = optionsCache.get(reqEp) || pageCache.get(reqEp) ||
+        listOf(await request(`/${reqEp}/?page_size=500`));
+      const req = reqs.find((r) => r.id === Number(form.request));
+      if (!req || !paymentConfirmed(req)) {
+        setError("لا يمكن إدخال نتيجة قبل تأكيد دفع الطلب من شاشة سير العمل");
+        return;
+      }
+    }
+    const workflowError = validateWorkflow(entity.endpoint, form);
+    if (workflowError) { setError(workflowError); return; }
     const payError = validatePayment(entity.endpoint, form);
     if (payError) { setError(payError); return; }
     const body = cleanPaymentBody(entity.endpoint, { ...form });
@@ -1610,7 +1629,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         if (entity.endpoint === "purchase-invoices") body.tax = t.tax;
       }
       if ("paid_amount" in body && !(Number(body.paid_amount) > 0) &&
-          ["نقدًا", "محفظة"].includes(body.payment_type))
+          ["نقدًا", "محفظة"].includes(body.payment_type) &&
+          body.payment_confirmed === true)
         body.paid_amount = t.net;
       if (entity.endpoint === "radiology-requests")
         body.remaining_amount = Math.max(0, t.net - Number(body.paid_amount || 0));
@@ -1746,6 +1766,36 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         try { await syncDocJournal(entity.endpoint, { ...body, ...saved }); }
         catch (err) { journalError = err; }
       }
+      // Connected routing: a new doctor order moves the booking to that
+      // department; a saved result marks the request executed and sends
+      // the patient back to the doctor.
+      try {
+        if (!isEdit && ORDER_ENDPOINTS.includes(entity.endpoint) &&
+            saved?.booking) {
+          await request(`/bookings/${saved.booking}/`, { method: "PATCH",
+            body: JSON.stringify({
+              status: bookingStatusAfterOrder(entity.endpoint) }) });
+          pageCache.delete("bookings"); optionsCache.delete("bookings");
+          rowsCache.delete("bookings");
+        }
+        if (["lab-results", "radiology-results"].includes(entity.endpoint) &&
+            saved?.request) {
+          const reqEp = entity.endpoint === "lab-results"
+            ? "lab-requests" : "radiology-requests";
+          const reqs = listOf(await request(`/${reqEp}/?page_size=500`));
+          const req = reqs.find((r) => r.id === Number(saved.request));
+          await request(`/${reqEp}/${saved.request}/`, { method: "PATCH",
+            body: JSON.stringify({ status: "نُفّذ",
+              payment_confirmed: true }) });
+          if (req?.booking)
+            await request(`/bookings/${req.booking}/`, { method: "PATCH",
+              body: JSON.stringify({ status: "عودة للطبيب" }) });
+          for (const ep of [reqEp, "bookings"]) {
+            pageCache.delete(ep); optionsCache.delete(ep);
+            rowsCache.delete(ep);
+          }
+        }
+      } catch (err) { journalError = journalError || err; }
       setAllRows((rs) => { const n=rs.map((r) =>
         r.id === tempId ? { ...optimistic, ...saved } : r);
         pageCache.set(entity.endpoint,n); return n; });
@@ -3016,6 +3066,180 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
   );
 }
 
+// ---- Connected workflow queues: reception -> payment -> doctor ->
+// lab/radiology/pharmacy -> payment -> execution -> back to doctor. ----
+function WorkflowPage({ go, goCreate, notify, onBack }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const load = useCallback(async () => {
+    const eps = ["bookings", "patients", "doctors", "lab-requests",
+      "radiology-requests", "pharmacy-invoices", "lab-request-items"];
+    const rows = await Promise.all(eps.map((ep) =>
+      request(`/${ep}/?page_size=500`).then(listOf)));
+    const next = Object.fromEntries(eps.map((ep, i) => [ep, rows[i]]));
+    for (const ep of eps) { pageCache.set(ep, next[ep]);
+      optionsCache.set(ep, next[ep]); }
+    setData(next); setError("");
+  }, []);
+  useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
+  const nameOf = (ep, id) => {
+    const row = (data?.[ep] || []).find((r) => r.id === Number(id));
+    return row ? labelOf(row) : id ? `#${id}` : "—";
+  };
+  const patchDoc = async (endpoint, doc, patch, message) => {
+    const key = `${endpoint}-${doc.id}`;
+    if (busy) return;
+    setBusy(key); setError("");
+    try {
+      const saved = await request(`/${endpoint}/${doc.id}/`,
+        { method: "PATCH", body: JSON.stringify(patch) });
+      const merged = { ...doc, ...patch, ...saved };
+      if (["bookings", ...ORDER_ENDPOINTS].includes(endpoint))
+        await syncDocJournal(endpoint, merged);
+      if (endpoint === "pharmacy-invoices" && patch.status === "مصروفة") {
+        pageCache.delete("medicines"); optionsCache.delete("medicines");
+        rowsCache.delete("medicines");
+        if (merged.booking)
+          await request(`/bookings/${merged.booking}/`, { method: "PATCH",
+            body: JSON.stringify({ status: "عودة للطبيب" }) });
+      }
+      await load();
+      notify(message);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(""); }
+  };
+  const confirm = (endpoint, doc) => {
+    try {
+      patchDoc(endpoint, doc, confirmPaymentPatch(endpoint, doc),
+        endpoint === "bookings"
+          ? "تم تأكيد الدفع وتوجيه المريض للطبيب"
+          : "تم تأكيد الدفع وتوجيه الطلب للقسم");
+    } catch (e) { setError(e.message); }
+  };
+  const today = new Date().toISOString().slice(0, 10);
+  const order = (booking, endpoint) => {
+    try { goCreate(endpoint, orderPrefill(booking, endpoint, today)); }
+    catch (e) { setError(e.message); }
+  };
+  const queues = buildQueues(data || {});
+  const docCard = (endpoint, doc, actions) => (
+    <article className="card workflow-card" key={`${endpoint}-${doc.id}`}>
+      <div className="workflow-card-head">
+        <b>{doc.code || `#${doc.id}`}</b>
+        <span className="badge warn"><i />{doc.status || "—"}</span>
+      </div>
+      <p>المريض: <b>{nameOf("patients", doc.patient)}</b></p>
+      <p>الطبيب: {nameOf("doctors", doc.doctor)}
+        {doc.booking ? ` • الحجز ${nameOf("bookings", doc.booking)}` : ""}</p>
+      <p>{doc.payment_type || "نقدًا"} • الصافي {fmtMoney(docNet(doc))}
+        {" "}• حصة المريض {fmtMoney(patientDue(doc))}
+        {" "}• المدفوع {fmtMoney(doc.paid_amount)}</p>
+      <div className="workflow-actions">{actions}</div>
+    </article>);
+  const section = (title, hint, cards) => (
+    <section className="module-group">
+      <h2>{title} <span className="badge info"><i />{cards.length}</span></h2>
+      <p className="workflow-hint">{hint}</p>
+      {cards.length ? <div className="workflow-grid">{cards}</div>
+        : <div className="card workflow-empty">لا يوجد مرضى/طلبات هنا الآن</div>}
+    </section>);
+  return (
+    <section>
+      <div className="page-head">
+        <div className="page-title">
+          <span className="page-ic" aria-hidden="true">🔄</span>
+          <div><h1>سير العمل المترابط</h1>
+            <p>الاستقبال ← تأكيد الدفع ← الطبيب ← المختبر/الأشعة/الصيدلية
+              ← تأكيد الدفع ← التنفيذ/الصرف ← عودة للطبيب</p></div>
+        </div>
+        <div className="page-actions">
+          <button type="button" className="back-btn" onClick={onBack}>
+            <span aria-hidden="true">→</span> رجوع</button>
+          <button className="primary" onClick={() => go("bookings")}>
+            ＋ حجز استقبال</button>
+        </div>
+      </div>
+      {error && <div className="alert">{error}</div>}
+      {!data && !error && <div className="card workflow-empty">
+        جارٍ تحميل قوائم سير العمل…</div>}
+      {data && <>
+        {section("١) الاستقبال — بانتظار تأكيد الدفع",
+          "أكّد دفع الحجز فينتقل المريض مباشرة إلى قائمة الطبيب.",
+          queues.reception.map((b) => docCard("bookings", b, <>
+            <button className="primary small" disabled={busy}
+              onClick={() => confirm("bookings", b)}>
+              تأكيد الدفع وتوجيه للطبيب</button>
+            <button disabled={busy} onClick={() => go("bookings")}>
+              فتح الحجوزات</button>
+          </>)))}
+        {section("٢) الطبيب — مرضى جاهزون",
+          "اطلب مختبرًا أو أشعة أو علاجًا؛ الطلب يرتبط بالحجز ويذهب أولًا لتأكيد الدفع.",
+          queues.doctor.map((b) => docCard("bookings", b, <>
+            <button className="primary small" disabled={busy}
+              onClick={() => order(b, "lab-requests")}>طلب مختبر</button>
+            <button className="primary small" disabled={busy}
+              onClick={() => order(b, "radiology-requests")}>طلب أشعة</button>
+            <button className="primary small" disabled={busy}
+              onClick={() => order(b, "pharmacy-invoices")}>طلب صيدلية</button>
+            <button disabled={busy} onClick={() => goCreate("diagnoses", {
+              booking: b.id, patient: b.patient, doctor: b.doctor })}>
+              تشخيص</button>
+            <button disabled={busy} onClick={() => patchDoc("bookings", b,
+              { status: "استكمال" }, "تم استكمال زيارة المريض")}>
+              إنهاء الزيارة</button>
+          </>)))}
+        {section("٣) تأكيد دفع طلبات الأقسام",
+          "طلبات الطبيب لا تُنفّذ ولا تُصرف قبل تأكيد الدفع هنا.",
+          queues.payment.map(({ endpoint, doc }) => docCard(endpoint, doc, <>
+            <button className="primary small" disabled={busy}
+              onClick={() => confirm(endpoint, doc)}>
+              تأكيد الدفع وتوجيه للقسم</button>
+            <button disabled={busy} onClick={() => go(endpoint)}>
+              فتح الطلب</button>
+          </>)))}
+        {section("٤) المختبر — جاهز للتنفيذ",
+          "إدخال النتيجة ينفّذ الطلب ويعيد المريض للطبيب تلقائيًا.",
+          queues.lab.map((d) => docCard("lab-requests", d, <>
+            <button className="primary small" disabled={busy}
+              onClick={() => {
+                const item = (data["lab-request-items"] || [])
+                  .find((r) => Number(r.request) === Number(d.id));
+                goCreate("lab-results", { request: d.id,
+                  test: item?.test || null, result_date: today,
+                  executed_doctor: d.doctor || null });
+              }}>تنفيذ وإدخال نتيجة</button>
+          </>)))}
+        {section("٥) الأشعة — جاهز للتنفيذ",
+          "إدخال النتيجة ينفّذ الطلب ويعيد المريض للطبيب تلقائيًا.",
+          queues.radiology.map((d) => docCard("radiology-requests", d, <>
+            <button className="primary small" disabled={busy}
+              onClick={() => goCreate("radiology-results", {
+                request: d.id, result_date: today,
+                executed_doctor: d.doctor || null })}>
+              تنفيذ وإدخال نتيجة</button>
+          </>)))}
+        {section("٦) الصيدلية — جاهزة للصرف",
+          "الصرف ينقص المخزون ويرحّل القيد ويعيد المريض للطبيب.",
+          queues.pharmacy.map((d) => docCard("pharmacy-invoices", d, <>
+            <button className="primary small" disabled={busy}
+              onClick={() => patchDoc("pharmacy-invoices", d,
+                { status: "مصروفة", payment_confirmed: true },
+                "تم صرف العلاج وتحديث المخزون والقيد")}>
+              صرف العلاج</button>
+          </>)))}
+        {section("٧) بانتظار النتائج / الأقسام",
+          "مرضى عند المختبر أو الأشعة أو الصيدلية ولم يعودوا للطبيب بعد.",
+          queues.waitingResults.map((b) => docCard("bookings", b, <>
+            <button disabled={busy} onClick={() => patchDoc("bookings", b,
+              { status: "عودة للطبيب" }, "عاد المريض إلى قائمة الطبيب")}>
+              عودة للطبيب</button>
+          </>)))}
+      </>}
+    </section>
+  );
+}
+
 const Dashboard = memo(function Dashboard({ go }) {
   const [data, setData] = useState(dashCache);
   const [error, setError] = useState("");
@@ -3059,6 +3283,17 @@ const Dashboard = memo(function Dashboard({ go }) {
         ))}
       </div>
       <section className="module-group">
+        <h2><span className="group-ic">🔄</span>سير العمل</h2>
+        <div className="modules">
+          <button className="card module report-module"
+                  onClick={() => go("workflow")}>
+            <span className="module-ic">🔄</span>
+            <b>سير العمل المترابط</b>
+            <small>الاستقبال ← تأكيد الدفع ← الطبيب ← الأقسام ← عودة للطبيب</small>
+          </button>
+        </div>
+      </section>
+      <section className="module-group">
         <h2><span className="group-ic">📊</span>التقارير والتتبع</h2>
         <div className="modules">
           <button className="card module report-module" onClick={() => go("reports")}>
@@ -3092,7 +3327,7 @@ const Dashboard = memo(function Dashboard({ go }) {
 export default function App() {
   const initialPage = () => {
     const hash = window.location.hash.replace(/^#\/?/, "");
-    return hash === "dashboard" || hash === "reports" || ENTITIES[hash] ? hash : "dashboard";
+    return ["dashboard", "reports", "workflow"].includes(hash) || ENTITIES[hash] ? hash : "dashboard";
   };
   const [page, setPage] = useState(initialPage);
   const historyDepth = useRef(0);
@@ -3146,7 +3381,7 @@ export default function App() {
     const onPopState = (event) => {
       const target = event.state?.mcPage;
       historyDepth.current = Number(event.state?.mcDepth) || 0;
-      showPage(target === "dashboard" || target === "reports" || ENTITIES[target] ? target : "dashboard");
+      showPage(["dashboard", "reports", "workflow"].includes(target) || ENTITIES[target] ? target : "dashboard");
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -3172,6 +3407,10 @@ export default function App() {
         <button className={page === "dashboard" ? "nav active" : "nav"}
                 onClick={() => goPage("dashboard")}>
           <span className="nav-ic">🏠</span>لوحة التحكم
+        </button>
+        <button className={page === "workflow" ? "nav active" : "nav"}
+                onClick={() => goPage("workflow")}>
+          <span className="nav-ic">🔄</span>سير العمل المترابط
         </button>
         <button className={page === "reports" ? "nav active" : "nav"}
                 onClick={() => goPage("reports")}>
@@ -3210,7 +3449,10 @@ export default function App() {
         <div key={`${page}-${entityFocus.nonce}-${trace?.nonce || 0}`} className="page-enter">
           {page === "dashboard"
             ? <Dashboard go={goPage} />
-            : page === "reports"
+            : page === "workflow"
+              ? <WorkflowPage go={goPage} goCreate={goCreate}
+                              notify={notify} onBack={goBack} />
+              : page === "reports"
               ? <ReportsPage go={goCreate} goEntity={goEntity} trace={trace} onBack={goBack} />
               : <EntityPage entity={ENTITIES[page]} notify={notify} onBack={goBack}
                             onTrace={onTrace} initialSearch={entityFocus.term}

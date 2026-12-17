@@ -150,7 +150,7 @@ class AssignedScopeTests(APITestCase):
         inv = self.client.post("/api/pharmacy-invoices/", {
             "invoice_date": "2026-01-03", "patient": patient.data["id"],
             "total_amount": "500", "discount": "0", "paid_amount": "500",
-            "status": "مصروفة", "notes": "حدود"}, format="json")
+            "status": "مصروفة", "payment_confirmed": True, "notes": "حدود"}, format="json")
         self.assertEqual(inv.status_code, 201, inv.content)
         self.assertEqual(str(inv.data["paid_amount"]), "500.00")
         self.assertEqual(inv.data["notes"], "حدود")
@@ -206,7 +206,7 @@ class AssignedScopeTests(APITestCase):
             "purchase_price": "500", "sale_price": "750"}, format="json").data
         invoice = self.client.post("/api/pharmacy-invoices/", {
             "invoice_date": "2026-01-04", "total_amount": "2250",
-            "discount": "0", "paid_amount": "2250", "status": "مصروفة"},
+            "discount": "0", "paid_amount": "2250", "status": "مصروفة", "payment_confirmed": True},
             format="json").data
         sale = self.client.post("/api/pharmacy-invoice-items/", {
             "invoice": invoice["id"], "medicine": medicine["id"],
@@ -262,7 +262,7 @@ class AssignedScopeTests(APITestCase):
 
         invoice = self.client.post("/api/pharmacy-invoices/", {
             "invoice_date": "2026-01-05", "total_amount": "56.25",
-            "discount": "0", "paid_amount": "56.25", "status": "مصروفة"},
+            "discount": "0", "paid_amount": "56.25", "status": "مصروفة", "payment_confirmed": True},
             format="json").data
         # One pill + one half pill: stock drops by 1.5/20 packet.
         for unit, price in [("حبة", "37.50"), ("نص حبة", "18.75")]:
@@ -286,3 +286,37 @@ class AssignedScopeTests(APITestCase):
         self.assertEqual(res.status_code, 204, res.content)
         med.refresh_from_db()
         self.assertEqual(med.quantity, Decimal("20.0000"))
+
+    def test_connected_workflow_payment_gates(self):
+        patient = self.client.post("/api/patients/", {"name_ar": "مريض سير عمل"},
+                                   format="json").data
+        booking = self.client.post("/api/bookings/", {
+            "booking_date": "2026-01-06", "patient": patient["id"],
+            "amount": "5000", "discount": "0", "paid_amount": "0"},
+            format="json")
+        self.assertEqual(booking.status_code, 201, booking.content)
+        self.assertEqual(booking.data["status"], "بانتظار تأكيد الدفع")
+        bad = self.client.patch(
+            f"/api/bookings/{booking.data['id']}/",
+            {"status": "عند الطبيب"}, format="json")
+        self.assertEqual(bad.status_code, 400, bad.content)
+        ok = self.client.patch(
+            f"/api/bookings/{booking.data['id']}/",
+            {"status": "عند الطبيب", "payment_confirmed": True,
+             "paid_amount": "5000"}, format="json")
+        self.assertEqual(ok.status_code, 200, ok.content)
+        lab = self.client.post("/api/lab-requests/", {
+            "request_date": "2026-01-06", "patient": patient["id"],
+            "booking": booking.data["id"], "total_amount": "3000",
+            "discount": "0", "paid_amount": "0"}, format="json")
+        self.assertEqual(lab.status_code, 201, lab.content)
+        self.assertEqual(lab.data["booking"], booking.data["id"])
+        self.assertEqual(lab.data["status"], "بانتظار تأكيد الدفع")
+        bad = self.client.patch(f"/api/lab-requests/{lab.data['id']}/",
+                                {"status": "نُفّذ"}, format="json")
+        self.assertEqual(bad.status_code, 400, bad.content)
+        ok = self.client.patch(
+            f"/api/lab-requests/{lab.data['id']}/",
+            {"status": "جاهز للتنفيذ", "payment_confirmed": True,
+             "paid_amount": "3000"}, format="json")
+        self.assertEqual(ok.status_code, 200, ok.content)

@@ -7,7 +7,7 @@ from django.db import models
 
 from apps.accounting.models import (ChartAccount, Customer, InsuranceCompany,
                                     InsuredPerson, PaymentMethod, Supplier)
-from apps.clinic.models import Doctor, Patient
+from apps.clinic.models import Booking, Doctor, Patient
 from apps.common import (MONEY, PERCENT, Coded, TimeStamped,
                          clean_payment_fields, next_code, validate_invoice)
 
@@ -32,13 +32,17 @@ class RadiologyService(Coded):
 
 
 class RadiologyRequest(Coded):
-    STATUS = [(s, s) for s in ["تحت الطلب", "نُفّذ", "أُلغي"]]
+    STATUS = [(s, s) for s in ["بانتظار تأكيد الدفع", "تحت الطلب",
+                                "جاهز للتنفيذ", "نُفّذ", "أُلغي"]]
     request_date = models.DateField(verbose_name="تاريخ الطلب")
     doctor = models.ForeignKey(Doctor, null=True, blank=True,
                                related_name="radiology_requests",
                                verbose_name="الطبيب الطالب", **PROTECT)
     patient = models.ForeignKey(Patient, related_name="radiology_requests",
                                 verbose_name="المريض", **PROTECT)
+    booking = models.ForeignKey(Booking, null=True, blank=True,
+                                related_name="radiology_requests",
+                                verbose_name="الحجز المرتبط", **PROTECT)
     service = models.ForeignKey(RadiologyService, related_name="requests",
                                 verbose_name="خدمة الأشعة", **PROTECT)
     price = models.DecimalField(verbose_name="السعر", **MONEY)
@@ -51,8 +55,11 @@ class RadiologyRequest(Coded):
     net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
     paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
     remaining_amount = models.DecimalField(verbose_name="المتبقي", **MONEY)
-    status = models.CharField(max_length=20, choices=STATUS, default="تحت الطلب",
-                              verbose_name="الحالة")
+    payment_confirmed = models.BooleanField(
+        default=False, verbose_name="تم تأكيد الدفع")
+    status = models.CharField(max_length=30, choices=STATUS,
+                              default="بانتظار تأكيد الدفع",
+                              verbose_name="حالة سير العمل")
     customer = models.ForeignKey(Customer, null=True, blank=True,
                                  related_name="radiology_requests",
                                  verbose_name="العميل", **PROTECT)
@@ -80,6 +87,9 @@ class RadiologyRequest(Coded):
         validate_invoice(self.price, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
+        if self.status == "نُفّذ" and not self.payment_confirmed:
+            raise ValidationError(
+                "لا يمكن تنفيذ الأشعة قبل تأكيد الدفع")
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -176,6 +186,9 @@ class LabRequest(Coded):
                                verbose_name="الطبيب الطالب", **PROTECT)
     patient = models.ForeignKey(Patient, related_name="lab_requests",
                                 verbose_name="المريض", **PROTECT)
+    booking = models.ForeignKey(Booking, null=True, blank=True,
+                                related_name="lab_requests",
+                                verbose_name="الحجز المرتبط", **PROTECT)
     payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
                                     verbose_name="نوع الدفع")
     total_amount = models.DecimalField(verbose_name="الإجمالي", **MONEY)
@@ -198,8 +211,13 @@ class LabRequest(Coded):
                                        related_name="lab_requests",
                                        verbose_name="طريقة الدفع", **PROTECT)
     paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
-    status = models.CharField(max_length=20, default="تحت الطلب",
-                              verbose_name="الحالة")
+    payment_confirmed = models.BooleanField(
+        default=False, verbose_name="تم تأكيد الدفع")
+    status = models.CharField(
+        max_length=30, default="بانتظار تأكيد الدفع",
+        choices=[(s, s) for s in ["بانتظار تأكيد الدفع", "تحت الطلب",
+                                  "جاهز للتنفيذ", "نُفّذ", "أُلغي"]],
+        verbose_name="حالة سير العمل")
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):
@@ -211,6 +229,9 @@ class LabRequest(Coded):
         validate_invoice(self.total_amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
+        if self.status == "نُفّذ" and not self.payment_confirmed:
+            raise ValidationError(
+                "لا يمكن تنفيذ المختبر قبل تأكيد الدفع")
 
     def save(self, *args, **kwargs):
         self.clean()
@@ -372,6 +393,9 @@ class PharmacyInvoice(Coded):
     patient = models.ForeignKey(Patient, null=True, blank=True,
                                 related_name="pharmacy_invoices",
                                 verbose_name="المريض", **PROTECT)
+    booking = models.ForeignKey(Booking, null=True, blank=True,
+                                related_name="pharmacy_invoices",
+                                verbose_name="الحجز المرتبط", **PROTECT)
     payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
                                     verbose_name="نوع الدفع")
     total_amount = models.DecimalField(verbose_name="الإجمالي", **MONEY)
@@ -394,8 +418,13 @@ class PharmacyInvoice(Coded):
                                        related_name="pharmacy_invoices",
                                        verbose_name="طريقة الدفع", **PROTECT)
     paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
-    status = models.CharField(max_length=20, default="مصروفة",
-                              verbose_name="الحالة")
+    payment_confirmed = models.BooleanField(
+        default=False, verbose_name="تم تأكيد الدفع")
+    status = models.CharField(
+        max_length=30, default="بانتظار تأكيد الدفع",
+        choices=[(s, s) for s in ["بانتظار تأكيد الدفع", "جاهزة للصرف",
+                                  "مصروفة", "مرتجعة", "ملغاة"]],
+        verbose_name="حالة سير العمل")
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
 
     class Meta(Coded.Meta):
@@ -407,6 +436,9 @@ class PharmacyInvoice(Coded):
         validate_invoice(self.total_amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
+        if self.status == "مصروفة" and not self.payment_confirmed:
+            raise ValidationError(
+                "لا يمكن صرف العلاج قبل تأكيد الدفع")
 
     def save(self, *args, **kwargs):
         self.clean()

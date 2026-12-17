@@ -90,7 +90,9 @@ class Patient(Coded):
 class Booking(Coded):
     PAYMENT = [("نقدًا", "نقدًا"), ("آجل", "آجل"), ("تأمين", "تأمين"), ("محفظة", "محفظة")]
     STATUS = [(s, s) for s in
-              ["حجز", "عند الطبيب", "الصيدلية", "الأشعة", "المختبر", "استكمال", "ملغي"]]
+              ["بانتظار تأكيد الدفع", "حجز", "عند الطبيب", "الصيدلية",
+               "الأشعة", "المختبر", "بانتظار النتائج", "عودة للطبيب",
+               "استكمال", "ملغي"]]
     booking_date = models.DateField(verbose_name="تاريخ الحجز")
     booking_time = models.TimeField(null=True, blank=True, verbose_name="وقت الحجز")
     clinic = models.ForeignKey(Clinic, null=True, blank=True,
@@ -121,8 +123,11 @@ class Booking(Coded):
         verbose_name="نسبة دفع التأمين %", **PERCENT)
     net_amount = models.DecimalField(verbose_name="الصافي", **MONEY)
     paid_amount = models.DecimalField(verbose_name="المدفوع", **MONEY)
-    status = models.CharField(max_length=20, choices=STATUS, default="حجز",
-                              verbose_name="الحالة")
+    payment_confirmed = models.BooleanField(
+        default=False, verbose_name="تم تأكيد الدفع")
+    status = models.CharField(max_length=30, choices=STATUS,
+                              default="بانتظار تأكيد الدفع",
+                              verbose_name="حالة سير العمل")
     initial_diagnosis = models.TextField(blank=True, verbose_name="التشخيص الأولي")
 
     class Meta(Coded.Meta):
@@ -135,6 +140,11 @@ class Booking(Coded):
         validate_invoice(self.amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
+        if self.status in ("عند الطبيب", "عودة للطبيب") and \
+                not self.payment_confirmed:
+            from django.core.exceptions import ValidationError
+            raise ValidationError(
+                "لا يمكن توجيه المريض للطبيب قبل تأكيد الدفع")
 
     def save(self, *args, **kwargs):
         self.clean()
