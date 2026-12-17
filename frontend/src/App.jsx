@@ -651,6 +651,14 @@ async function supabaseRequest(path, options = {}) {
         const col = (String(e.message || "").match(/'([a-z_]+)' column/) ||
                      String(e.message || "").match(/column "?([a-z_]+)"?/))?.[1];
         if (col && col in payload) {
+          // Never silently drop a non-packet unit or packaging structure:
+          // stock would deduct whole packets. Schema must be re-run first.
+          if ((table === "pharmacy_invoice_items" && col === "unit" &&
+               payload.unit && payload.unit !== "باكت") ||
+              (table === "medicines" &&
+               ["packets_per_carton", "strips_per_packet", "pills_per_strip"]
+                 .includes(col) && Number(payload[col]) > 1))
+            throw new Error("وحدات الدواء غير مفعّلة في قاعدة البيانات بعد — أعد تشغيل schema.sql على Supabase ثم حاول مجددًا، لم يُحفظ شيء");
           const rest = { ...payload };
           if (table === "lab_request_items" && col === "quantity" &&
               Number(rest.quantity || 1) !== 1) {
