@@ -6,10 +6,10 @@ from django.core.validators import MinValueValidator
 from django.db import models
 
 from apps.accounting.models import (ChartAccount, Customer, InsuranceCompany,
-                                    PaymentMethod, Supplier)
+                                    InsuredPerson, PaymentMethod, Supplier)
 from apps.clinic.models import Doctor, Patient
-from apps.common import (MONEY, PERCENT, Coded, TimeStamped, next_code,
-                         validate_invoice)
+from apps.common import (MONEY, PERCENT, Coded, TimeStamped,
+                         clean_payment_fields, next_code, validate_invoice)
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -59,6 +59,11 @@ class RadiologyRequest(Coded):
     insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
                                           related_name="radiology_requests",
                                           verbose_name="شركة التأمين", **PROTECT)
+    insured_person = models.ForeignKey(InsuredPerson, null=True, blank=True,
+                                       related_name="radiology_requests",
+                                       verbose_name="المؤمّن عليه", **PROTECT)
+    insurance_card_number = models.CharField(
+        max_length=60, blank=True, verbose_name="رقم بطاقة التأمين")
     payment_method = models.ForeignKey(PaymentMethod, null=True, blank=True,
                                        related_name="radiology_requests",
                                        verbose_name="طريقة الدفع", **PROTECT)
@@ -71,6 +76,7 @@ class RadiologyRequest(Coded):
         verbose_name_plural = "طلبات الأشعة"
 
     def clean(self):
+        clean_payment_fields(self)
         validate_invoice(self.price, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
@@ -183,6 +189,11 @@ class LabRequest(Coded):
     insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
                                           related_name="lab_requests",
                                           verbose_name="شركة التأمين", **PROTECT)
+    insured_person = models.ForeignKey(InsuredPerson, null=True, blank=True,
+                                       related_name="lab_requests",
+                                       verbose_name="المؤمّن عليه", **PROTECT)
+    insurance_card_number = models.CharField(
+        max_length=60, blank=True, verbose_name="رقم بطاقة التأمين")
     payment_method = models.ForeignKey(PaymentMethod, null=True, blank=True,
                                        related_name="lab_requests",
                                        verbose_name="طريقة الدفع", **PROTECT)
@@ -196,6 +207,7 @@ class LabRequest(Coded):
         verbose_name_plural = "طلبات الفحص"
 
     def clean(self):
+        clean_payment_fields(self)
         validate_invoice(self.total_amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
@@ -341,6 +353,11 @@ class PharmacyInvoice(Coded):
     insurance_company = models.ForeignKey(InsuranceCompany, null=True, blank=True,
                                           related_name="pharmacy_invoices",
                                           verbose_name="شركة التأمين", **PROTECT)
+    insured_person = models.ForeignKey(InsuredPerson, null=True, blank=True,
+                                       related_name="pharmacy_invoices",
+                                       verbose_name="المؤمّن عليه", **PROTECT)
+    insurance_card_number = models.CharField(
+        max_length=60, blank=True, verbose_name="رقم بطاقة التأمين")
     payment_method = models.ForeignKey(PaymentMethod, null=True, blank=True,
                                        related_name="pharmacy_invoices",
                                        verbose_name="طريقة الدفع", **PROTECT)
@@ -354,6 +371,7 @@ class PharmacyInvoice(Coded):
         verbose_name_plural = "فواتير الصيدلية"
 
     def clean(self):
+        clean_payment_fields(self)
         validate_invoice(self.total_amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)

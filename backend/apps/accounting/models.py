@@ -307,6 +307,8 @@ class InsuredPerson(Coded):
     group = models.ForeignKey(InsuranceGroup, related_name="persons",
                               verbose_name="جهة التأمين", **CASCADE)
     name = models.CharField(max_length=255, verbose_name="اسم المؤمّن عليه")
+    card_number = models.CharField(max_length=60, blank=True,
+                                   verbose_name="رقم بطاقة التأمين")
     account = models.ForeignKey(ChartAccount, null=True, blank=True,
                                 related_name="insured_persons",
                                 verbose_name="حسابه في الأستاذ العام", **PROTECT)

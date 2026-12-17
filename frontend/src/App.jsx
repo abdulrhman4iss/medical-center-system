@@ -4,6 +4,8 @@ import { ENTITIES, GROUPS } from "./entities.js";
 import { CHART_SEED } from "./seedData.js";
 import { AUTO_JOURNAL_DOCS, planAutoJournal, syncAutoJournal,
   removeAutoJournal } from "./autoJournal.js";
+import { visibleField, cleanPaymentBody, validatePayment,
+  filterInsuredPersons, filterPaymentMethods } from "./paymentFields.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 // Supabase (PostgreSQL) is used when both env vars are present, e.g. on
@@ -109,14 +111,14 @@ function seedDb() {
     name: "مجموعة عماد (نموذجية)", credit_allowance_rate: 80,
     credit_limit: 50000, is_active: true }];
   db["insured-persons"] = [{ id: 1, code: "IPR-0001", group: 1,
-    name: "عماد — مؤمّن عليه (نموذجي)", account: byCode("2220101001"),
+    name: "عماد — مؤمّن عليه (نموذجي)", card_number: "CARD-0001", account: byCode("2220101001"),
     insurance_rate: 80, company_rate: 20, relation: "موظف",
     credit_allowance_rate: 80, credit_limit: 20000, is_active: true }];
   db.patients.push({ id: 2, code: "PAT-0002", name_ar: "عماد (مريض تأمين نموذجي)",
     name_en: "Emad (sample insured)", patient_type: "تأمين",
-    insured_person: 1, is_active: true });
+    insured_person: 1, insurance_card_number: "CARD-0001", is_active: true });
   db["lab-requests"].push({ id: 2, code: "LREQ-0002", request_date: "2026-12-16",
-    doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1,
+    doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001",
     payment_method: 1, total_amount: 4500, discount: 0, insurance_pay_rate: 80,
     net_amount: 4500, paid_amount: 900, status: "نُفّذ",
     notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
@@ -133,14 +135,14 @@ function seedDb() {
   db["radiology-requests"] = [{ id: 1, code: "RREQ-0001", request_date: "2026-12-16",
     doctor: 1, patient: 2, service: 1, price: 10000, payment_type: "تأمين",
     discount: 0, net_amount: 10000, paid_amount: 2000, remaining_amount: 8000,
-    status: "نُفّذ", insurance_company: 1, payment_method: 1,
+    status: "نُفّذ", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001", payment_method: 1,
     insurance_pay_rate: 80, notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true }];
   db["radiology-request-items"] = [{ id: 1, request: 1, service: 1, quantity: 1, price: 10000 }];
   db["radiology-results"] = [{ id: 1, request: 1,
     result: "نتيجة أشعة نموذجية — لا ملاحظات", executed_doctor: 1,
     result_date: "2026-12-16" }];
   db["pharmacy-invoices"].push({ id: 3, code: "PHINV-0003", invoice_date: "2026-12-16",
-    doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1,
+    doctor: 1, patient: 2, payment_type: "تأمين", insurance_company: 1, insured_person: 1, insurance_card_number: "CARD-0001",
     payment_method: 1, total_amount: 1500, discount: 0, insurance_pay_rate: 80,
     net_amount: 1500, paid_amount: 300, status: "مصروفة",
     notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
@@ -320,10 +322,9 @@ function localPrepare(db, endpoint, row) {
     throw new Error("الخصم أكبر من إجمالي الفاتورة");
   if ("paid_amount" in row && row.net_amount != null && num("paid_amount") > Number(row.net_amount) + 0.005)
     throw new Error("المدفوع أكبر من صافي الفاتورة");
-  if (row.payment_type === "تأمين" && !(num("insurance_pay_rate") > 0))
-    throw new Error("دفع التأمين يحتاج نسبة تحمل التأمين أكبر من صفر");
-  if (num("insurance_pay_rate") > 0 && row.payment_type && row.payment_type !== "تأمين")
-    throw new Error("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين");
+  Object.assign(row, cleanPaymentBody(endpoint, row));
+  const payError = validatePayment(endpoint, row);
+  if (payError) throw new Error(payError);
   if (["pharmacy-invoice-items", "purchase-invoice-items"].includes(endpoint) &&
       !(num("quantity") > 0))
     throw new Error("كمية بند الفاتورة يجب أن تكون أكبر من صفر");
@@ -867,9 +868,15 @@ function useOptions(endpoint) {
   return options;
 }
 
-const Field = memo(function Field({ field, value, onChange, endpoint, editing }) {
+const Field = memo(function Field({ field, value, onChange, endpoint, editing, form }) {
   const [name, label, type, extra] = field;
   let options = useOptions(type === "relation" ? extra : null);
+  const groups = useOptions(name === "insured_person" ? "insurance-groups" : null);
+  if (name === "insured_person")
+    options = filterInsuredPersons(options, groups,
+      form?.insurance_company, value);
+  if (name === "payment_method")
+    options = filterPaymentMethods(options, form?.payment_type, value);
   if (extra === "chart-accounts") options = sortChart(options);
   if (type === "relation")
     options = options.filter((o) => o.is_active !== false || o.id === Number(value));
@@ -907,7 +914,7 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing })
                 onChange={(e) => onChange(name, e.target.value ? Number(e.target.value) : null)}>
           <option value="">اختر…</option>
           {options.map((o) => (
-            <option key={o.id} value={o.id}>{labelOf(o)}{["medicines", "items"].includes(extra) ? ` — المتاح ${Number(o.quantity || 0)}` : ""}</option>))}
+            <option key={o.id} value={o.id}>{labelOf(o)}{["medicines", "items"].includes(extra) ? ` — المتاح ${Number(o.quantity || 0)}` : ""}{extra === "insured-persons" && o.card_number ? ` — بطاقة ${o.card_number}` : ""}</option>))}
         </select>
       ) : (
         <input type={type === "number" ? "number" : type === "date" ? "date"
@@ -1270,8 +1277,32 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       return next;
     });
   }, []);
-  const onFieldChange = useCallback(
-    (name, value) => setForm((f) => ({ ...f, [name]: value })), []);
+  const onFieldChange = useCallback((name, value) => setForm((f) => {
+    let next = { ...f, [name]: value };
+    if (name === "payment_type" || name === "patient_type")
+      next = cleanPaymentBody(entity.endpoint, next);
+    if (name === "insurance_company") {
+      next.insured_person = null; next.insurance_card_number = "";
+    }
+    if (name === "patient" && value) {
+      const patient = (optionsCache.get("patients") || [])
+        .find((r) => r.id === Number(value));
+      if (patient?.insured_person && next.payment_type === "تأمين") {
+        next.insured_person = patient.insured_person;
+        next.insurance_card_number = patient.insurance_card_number || "";
+      }
+    }
+    if (name === "insured_person" && value) {
+      const person = (optionsCache.get("insured-persons") || [])
+        .find((r) => r.id === Number(value));
+      if (person) {
+        if (person.card_number) next.insurance_card_number = person.card_number;
+        if (Number(person.insurance_rate) > 0)
+          next.insurance_pay_rate = person.insurance_rate;
+      }
+    }
+    return next;
+  }), [entity.endpoint]);
 
   // Optimistic save/delete: UI updates instantly, exactly one request is
   // sent, no refetch of the list or relation tables afterwards.
@@ -1389,19 +1420,9 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         }
       }
     }
-    if (form.payment_type === "تأمين") {
-      if ("insurance_company" in form && !form.insurance_company) {
-        setError("اختر شركة التأمين لأن نوع الدفع تأمين"); return; }
-      if (!(Number(form.insurance_pay_rate || 0) > 0)) {
-        setError("اكتب نسبة تحمل التأمين أكبر من صفر"); return; }
-    }
-    if (Number(form.insurance_pay_rate || 0) > 0 && form.payment_type &&
-        form.payment_type !== "تأمين") {
-      setError("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين"); return; }
-    if (form.payment_type === "آجل" && "customer" in form && !form.customer &&
-        !form.patient) {
-      setError("الدفع الآجل يحتاج عميلًا أو مريضًا مسجلًا"); return; }
-    const body = { ...form };
+    const payError = validatePayment(entity.endpoint, form);
+    if (payError) { setError(payError); return; }
+    const body = cleanPaymentBody(entity.endpoint, { ...form });
     for (const [name, , type] of entity.fields) {
       if (body[name] === "") {
         if (type === "number") body[name] = "0";
@@ -1778,10 +1799,12 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
             {error && <div className="alert" role="alert">{error}</div>}
             <div className="form-grid">
               {entity.fields
-                .filter(([name]) => !lineCfg?.hide.includes(name))
+                .filter(([name]) => !lineCfg?.hide.includes(name) &&
+                  visibleField(entity.endpoint, name, form))
                 .map((field) => (
                 <Field key={field[0]} field={field} value={form[field[0]]}
-                       onChange={onFieldChange} endpoint={entity.endpoint} editing={editing} />
+                       onChange={onFieldChange} endpoint={entity.endpoint}
+                       editing={editing} form={form} />
               ))}
               {lineCfg && (
                 <InvoiceLines endpoint={entity.endpoint} lines={lines}
@@ -2333,7 +2356,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
             amount: Number(i.quantity || 0) * Number(i.price || 0) }));
           return [{ name: `خدمة ${nameOf("clinics", r.clinic)}`, qty: 1, price: total, amount: total }]; })(),
         total, discount, net, paid, remaining: Math.max(0, net - paid),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, insuranceCard: r.insurance_card_number || "",
         ...personOf("booking", r) });
     }
     for (const r of mine(data["lab-requests"], "request_date")) {
@@ -2356,7 +2379,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           note: res.find((x) => x.test === i.test)?.result || "" }))
           : [{ name: "طلب تحليل (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
         total, discount, net, paid, remaining: Math.max(0, net - paid),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, insuranceCard: r.insurance_card_number || "",
         ...personOf("lab", r) });
     }
     for (const r of mine(data["pharmacy-invoices"], "invoice_date")) {
@@ -2374,7 +2397,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           amount: Number(i.quantity || 0) * Number(i.sale_price || 0) }))
           : [{ name: "فاتورة صيدلية (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],
         total, discount, net, paid, remaining: Math.max(0, net - paid),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type,
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, insuranceCard: r.insurance_card_number || "",
         ...personOf("pharmacy", r) });
     }
     for (const r of mine(data["radiology-requests"], "request_date")) {
@@ -2404,7 +2427,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
             price: total, amount: total, note }]; })(),
         total, discount, net, paid, remaining: Math.max(0,
           (net - paid)),
-        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, ...personOf("radiology", r) });
+        insuranceRate: Number(r.insurance_pay_rate || 0), paymentType: r.payment_type, insuranceCard: r.insurance_card_number || "", ...personOf("radiology", r) });
     }
     if (!pid) for (const r of (data["purchase-invoices"] || [])
         .filter((x) => x.is_active !== false && inPeriod(x.invoice_date))) {
@@ -2444,7 +2467,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
           <small>{m.personLabel ? `${m.personLabel} • ` : ""}{m.date}
             {m.meta ? ` • ${m.meta}` : ""}
             {m.paymentType ? ` • الدفع: ${m.paymentType}` : ""}
-            {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}
+            {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}{m.insuranceCard ? ` • بطاقة ${m.insuranceCard}` : ""}
             {m.remaining > 0 ? " • عليها متبقي" : " • مدفوعة بالكامل"}</small></div>
         <div className="movement-head-actions no-print">
           {docBtn(m.ep, m.row)}
@@ -2613,7 +2636,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
             <div><b>{m.title} — {m.code || `#${m.row.id}`}</b>
               <small>{m.date}{m.meta ? ` • ${m.meta}` : ""}
                 {m.paymentType ? ` • الدفع: ${m.paymentType}` : ""}
-                {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}</small></div>
+                {m.insuranceRate ? ` • تأمين ${m.insuranceRate}%` : ""}{m.insuranceCard ? ` • بطاقة ${m.insuranceCard}` : ""}</small></div>
             <div className="movement-head-actions no-print">
               {docBtn(m.ep, m.row)}
               <button type="button" className="link-btn"

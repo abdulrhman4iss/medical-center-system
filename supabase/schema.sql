@@ -895,6 +895,21 @@ alter table public.pharmacy_invoices add column if not exists payment_method big
 alter table public.pharmacy_invoices add column if not exists paid_amount numeric(18,2) default 0 not null;
 alter table public.pharmacy_invoices add column if not exists status varchar(20) default 'مصروفة' not null;
 alter table public.pharmacy_invoices add column if not exists notes text default '' not null;
+-- Payment-type dependent fields: insured person + insurance card number.
+alter table public.insured_persons add column if not exists card_number varchar(60) default '' not null;
+alter table public.patients add column if not exists insurance_card_number varchar(60) default '' not null;
+alter table public.bookings add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
+alter table public.bookings add column if not exists insurance_card_number varchar(60) default '' not null;
+alter table public.radiology_requests add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
+alter table public.radiology_requests add column if not exists insurance_card_number varchar(60) default '' not null;
+alter table public.lab_requests add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
+alter table public.lab_requests add column if not exists insurance_card_number varchar(60) default '' not null;
+alter table public.pharmacy_invoices add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
+alter table public.pharmacy_invoices add column if not exists insurance_card_number varchar(60) default '' not null;
+create index if not exists bookings_insured_person_idx on public.bookings (insured_person);
+create index if not exists radiology_requests_insured_person_idx on public.radiology_requests (insured_person);
+create index if not exists lab_requests_insured_person_idx on public.lab_requests (insured_person);
+create index if not exists pharmacy_invoices_insured_person_idx on public.pharmacy_invoices (insured_person);
 alter table public.bookings drop constraint if exists bookings_check_1;
 alter table public.bookings add constraint bookings_check_1 check (payment_type in ('نقدًا', 'آجل', 'تأمين', 'محفظة'));
 drop trigger if exists journal_lines_validate_level6 on public.journal_lines;

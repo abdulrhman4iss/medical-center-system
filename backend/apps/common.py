@@ -29,6 +29,27 @@ def validate_invoice(total, discount, paid=None, payment_type=None,
         raise ValidationError("نسبة تحمل التأمين تكون فقط عندما نوع الدفع تأمين")
 
 
+def clean_payment_fields(obj):
+    """Payment-type dependent fields: clear stale values, require the
+    insurance trio (company + insured person of that company + card)."""
+    if getattr(obj, "payment_type", None) != "تأمين":
+        obj.insurance_company = None
+        obj.insured_person = None
+        obj.insurance_card_number = ""
+        obj.insurance_pay_rate = 0
+    else:
+        if not obj.insurance_company_id:
+            raise ValidationError("اختر شركة التأمين لأن نوع الدفع تأمين")
+        if not obj.insured_person_id:
+            raise ValidationError("اختر المؤمّن عليه لأن نوع الدفع تأمين")
+        if not (obj.insurance_card_number or "").strip():
+            raise ValidationError("اكتب رقم بطاقة التأمين")
+        if obj.insured_person.group.company_id != obj.insurance_company_id:
+            raise ValidationError("المؤمّن عليه لا يتبع شركة التأمين المختارة")
+    if getattr(obj, "payment_type", None) != "آجل" and hasattr(obj, "customer"):
+        obj.customer = None
+
+
 class TimeStamped(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

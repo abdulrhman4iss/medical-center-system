@@ -2,7 +2,8 @@
 from django.db import models
 
 from apps.accounting.models import Customer, InsuredPerson
-from apps.common import MONEY, PERCENT, Coded, TimeStamped, validate_invoice
+from apps.common import (MONEY, PERCENT, Coded, TimeStamped,
+                         clean_payment_fields, validate_invoice)
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -75,6 +76,8 @@ class Patient(Coded):
     insured_person = models.ForeignKey(InsuredPerson, null=True, blank=True,
                                        related_name="patients",
                                        verbose_name="المؤمّن عليه", **PROTECT)
+    insurance_card_number = models.CharField(
+        max_length=60, blank=True, verbose_name="رقم بطاقة التأمين")
 
     class Meta(Coded.Meta):
         verbose_name = "مريض"
@@ -102,6 +105,10 @@ class Booking(Coded):
                                  related_name="bookings", verbose_name="العميل (آجل)", **PROTECT)
     insurance_company = models.ForeignKey("accounting.InsuranceCompany", null=True, blank=True,
                                           related_name="bookings", verbose_name="شركة التأمين", **PROTECT)
+    insured_person = models.ForeignKey("accounting.InsuredPerson", null=True, blank=True,
+                                       related_name="bookings", verbose_name="المؤمّن عليه", **PROTECT)
+    insurance_card_number = models.CharField(
+        max_length=60, blank=True, verbose_name="رقم بطاقة التأمين")
     payment_method = models.ForeignKey("accounting.PaymentMethod", null=True, blank=True,
                                        related_name="bookings", verbose_name="طريقة الدفع", **PROTECT)
     payment_type = models.CharField(max_length=10, choices=PAYMENT, default="نقدًا",
@@ -124,6 +131,7 @@ class Booking(Coded):
         verbose_name_plural = "الحجوزات"
 
     def clean(self):
+        clean_payment_fields(self)
         validate_invoice(self.amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,
                          self.insurance_company_id)
