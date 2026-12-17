@@ -6,6 +6,9 @@ import { AUTO_JOURNAL_DOCS, planAutoJournal, syncAutoJournal,
   removeAutoJournal } from "./autoJournal.js";
 import { visibleField, cleanPaymentBody, validatePayment,
   filterInsuredPersons, filterPaymentMethods } from "./paymentFields.js";
+import { MEDICINE_UNITS, unitPrice, medicinePrices, lineStockPackets,
+  formatStock, validateMedicineStructure } from "./medicineUnits.js";
+import { linkedPatientIds, groupPatients } from "./doctorPatients.js";
 
 const API = import.meta.env.VITE_API_URL || "http://localhost:8000/api";
 // Supabase (PostgreSQL) is used when both env vars are present, e.g. on
@@ -95,13 +98,13 @@ function seedDb() {
     { id: 2, request: 1, test: 2, result: "95 mg/dL (نموذجي)", normal_range: "70-99 mg/dL", executed_doctor: 1, result_date: "2026-12-16" }];
   db["medicine-groups"] = [{ id: 1, code: "MGR-0001", name_ar: "مسكنات (نموذجي)", name_en: "Painkillers", group_type: "أدوية", is_active: true }];
   db["medicine-categories"] = [{ id: 1, code: "MCAT-0001", name_ar: "أقراص", name_en: "Tablets", is_active: true }];
-  db.medicines = [{ id: 1, code: "MED-0001", barcode: "MED-BC-0001", group: 1, category: 1, name_ar: "انفيناك", name_en: "Infinac", dosage_form: "أقراص", concentration: "50mg", smallest_unit: "شريط", unit_name: "باكت", unit_contains: 2, purchase_price: 500, sale_price: 750, quantity: 20, supplier: null, is_active: true }];
+  db.medicines = [{ id: 1, code: "MED-0001", barcode: "MED-BC-0001", group: 1, category: 1, name_ar: "انفيناك", name_en: "Infinac", dosage_form: "أقراص", concentration: "50mg", packets_per_carton: 10, strips_per_packet: 2, pills_per_strip: 10, purchase_price: 500, sale_price: 750, quantity: 20, supplier: null, is_active: true }];
   db["pharmacy-invoices"] = [
     { id: 1, code: "PHINV-0001", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 750, discount: 0, insurance_pay_rate: 0, net_amount: 750, is_active: true },
     { id: 2, code: "PHINV-0002", invoice_date: "2026-12-16", doctor: 1, patient: 1, payment_type: "نقدًا", total_amount: 1500, discount: 0, insurance_pay_rate: 0, net_amount: 1500, is_active: true }];
   db["pharmacy-invoice-items"] = [
-    { id: 1, invoice: 1, medicine: 1, barcode: "MED-BC-0001", quantity: 1, sale_price: 750 },
-    { id: 2, invoice: 2, medicine: 1, barcode: "MED-BC-0001", quantity: 2, sale_price: 750 }];
+    { id: 1, invoice: 1, medicine: 1, barcode: "MED-BC-0001", quantity: 1, unit: "باكت", sale_price: 750 },
+    { id: 2, invoice: 2, medicine: 1, barcode: "MED-BC-0001", quantity: 2, unit: "باكت", sale_price: 750 }];
   // سيناريو عماد الكامل (نموذجي): المتحدة للتأمين + مجموعة + مؤمّن عليه،
   // مختبر وأشعة وصيدلية نقدًا وتأمينًا 80%، ولكل حركة قيد مرحّل متتبع.
   db["insurance-companies"] = [{ id: 1, code: "2220101001", name_ar: "المتحدة للتأمين",
@@ -147,7 +150,7 @@ function seedDb() {
     net_amount: 1500, paid_amount: 300, status: "مصروفة",
     notes: "سيناريو عماد — تأمين المتحدة 80%", is_active: true });
   db["pharmacy-invoice-items"].push(
-    { id: 3, invoice: 3, medicine: 1, barcode: "MED-BC-0001", quantity: 2, sale_price: 750 });
+    { id: 3, invoice: 3, medicine: 1, barcode: "MED-BC-0001", quantity: 2, unit: "باكت", sale_price: 750 });
   const cashId = byCode("1210101001");
   const je = (id, desc, type, srcId, revenueCode, amount) => ({
     entry: { id, code: `JE-${String(id).padStart(4, "0")}`, entry_date: "2026-12-16",
@@ -328,6 +331,11 @@ function localPrepare(db, endpoint, row) {
   if (["pharmacy-invoice-items", "purchase-invoice-items"].includes(endpoint) &&
       !(num("quantity") > 0))
     throw new Error("كمية بند الفاتورة يجب أن تكون أكبر من صفر");
+  if (endpoint === "medicines") {
+    const structureError = validateMedicineStructure(row);
+    if (structureError) throw new Error(structureError);
+  }
+  if (endpoint === "pharmacy-invoice-items" && !row.unit) row.unit = "باكت";
   return row;
 }
 const totalsByCurrency = (balances, currencies) => {
@@ -364,15 +372,20 @@ function localInventoryDeltas(db, endpoint, oldRow, newRow) {
     deltas.set(key, (deltas.get(key) || 0) + delta);
   };
   const itemCfg = INVENTORY_ITEMS[endpoint];
+  // Pharmacy lines sell by كرتون/باكت/شريط/حبة/نص حبة; stock is packets.
+  const stockQty = (row) => endpoint === "pharmacy-invoice-items"
+    ? lineStockPackets((db.medicines || [])
+        .find((m) => m.id === Number(row?.medicine)), row?.quantity, row?.unit)
+    : Number(row?.quantity || 0);
   if (itemCfg) {
     const parent = (row) => (db[itemCfg.header] || [])
       .find((r) => r.id === Number(row?.invoice));
     if (oldRow && itemCfg.counted(parent(oldRow)))
       add(itemCfg.product, Number(oldRow[itemCfg.productKey]),
-          -itemCfg.sign * Number(oldRow.quantity || 0));
+          -itemCfg.sign * stockQty(oldRow));
     if (newRow && itemCfg.counted(parent(newRow)))
       add(itemCfg.product, Number(newRow[itemCfg.productKey]),
-          itemCfg.sign * Number(newRow.quantity || 0));
+          itemCfg.sign * stockQty(newRow));
     return deltas;
   }
   const headerCfg = INVENTORY_HEADERS[endpoint];
@@ -382,7 +395,11 @@ function localInventoryDeltas(db, endpoint, oldRow, newRow) {
     for (const line of db[headerCfg.child] || [])
       if (Number(line.invoice) === Number(oldRow.id))
         add(headerCfg.product, Number(line[headerCfg.productKey]),
-            factor * Number(line.quantity || 0));
+            factor * (headerCfg.child === "pharmacy-invoice-items"
+              ? lineStockPackets((db.medicines || [])
+                  .find((m) => m.id === Number(line.medicine)),
+                  line.quantity, line.unit)
+              : Number(line.quantity || 0)));
   }
   return deltas;
 }
@@ -872,6 +889,12 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing, f
   const [name, label, type, extra] = field;
   let options = useOptions(type === "relation" ? extra : null);
   const groups = useOptions(name === "insured_person" ? "insurance-groups" : null);
+  const isPatientPicker = name === "patient" && extra === "patients";
+  const doctorBookings = useOptions(isPatientPicker ? "bookings" : null);
+  const doctorDiagnoses = useOptions(isPatientPicker ? "diagnoses" : null);
+  const doctorLab = useOptions(isPatientPicker ? "lab-requests" : null);
+  const doctorRadiology = useOptions(isPatientPicker ? "radiology-requests" : null);
+  const doctorPharmacy = useOptions(isPatientPicker ? "pharmacy-invoices" : null);
   if (name === "insured_person")
     options = filterInsuredPersons(options, groups,
       form?.insurance_company, value);
@@ -912,9 +935,21 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing, f
       ) : type === "relation" ? (
         <select value={value ?? ""}
                 onChange={(e) => onChange(name, e.target.value ? Number(e.target.value) : null)}>
-          <option value="">اختر…</option>
-          {options.map((o) => (
-            <option key={o.id} value={o.id}>{labelOf(o)}{["medicines", "items"].includes(extra) ? ` — المتاح ${Number(o.quantity || 0)}` : ""}{extra === "insured-persons" && o.card_number ? ` — بطاقة ${o.card_number}` : ""}</option>))}
+          <option value="">{isPatientPicker && form?.doctor
+            ? "مريض جديد / غير محدد…" : "اختر…"}</option>
+          {isPatientPicker && form?.doctor ? (() => {
+            const { linked, others } = groupPatients(options,
+              linkedPatientIds(form.doctor, [doctorBookings, doctorDiagnoses,
+                doctorLab, doctorRadiology, doctorPharmacy]));
+            const opt = (o) => <option key={o.id} value={o.id}>{labelOf(o)}</option>;
+            return <>
+              {linked.length > 0 &&
+                <optgroup label="مرضى الدكتور">{linked.map(opt)}</optgroup>}
+              <optgroup label="مريض جديد عند الدكتور — كل المرضى">
+                {others.map(opt)}</optgroup>
+            </>;
+          })() : options.map((o) => (
+            <option key={o.id} value={o.id}>{labelOf(o)}{extra === "medicines" ? ` — المتاح ${formatStock(o)}` : extra === "items" ? ` — المتاح ${Number(o.quantity || 0)}` : ""}{extra === "insured-persons" && o.card_number ? ` — بطاقة ${o.card_number}` : ""}</option>))}
         </select>
       ) : (
         <input type={type === "number" ? "number" : type === "date" ? "date"
@@ -955,7 +990,8 @@ const REQUIRED = {
   "lab-request-items":["request","test"],
   "lab-results":["request","test","result_date"],
   "medicine-groups":["name_ar"],"medicine-categories":["name_ar"],
-  medicines:["name_ar"],"pharmacy-invoices":["invoice_date"],
+  medicines:["name_ar","packets_per_carton","strips_per_packet","pills_per_strip"],
+  "pharmacy-invoices":["invoice_date"],
   "pharmacy-invoice-items":["invoice","medicine"],
 };
 // Own state + debounce: typing re-renders only this input, never the table.
@@ -997,7 +1033,7 @@ const INVOICE_LINES = {
     hide: ["total_amount", "net_amount", "tax"] },
 };
 const lineKey = () => `l${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-const blankLine = () => ({ key: lineKey(), id: null, item: "", quantity: 1, price: "" });
+const blankLine = () => ({ key: lineKey(), id: null, item: "", quantity: 1, price: "", unit: "باكت" });
 const encodeLinesMarker = (lines) => {
   const raw = JSON.stringify(lines.map((l) => [Number(l.item), Number(l.quantity || 0), Number(l.price || 0)]));
   return `[بنود:${btoa(unescape(encodeURIComponent(raw)))}]`;
@@ -1049,7 +1085,16 @@ function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
     const item = value ? Number(value) : "";
     const found = catalog.find((c) => c.id === item);
     update(line.key, { item,
-      price: found ? Number(found[cfg.catalogPrice] || 0) : line.price });
+      price: found
+        ? (endpoint === "pharmacy-invoices"
+            ? unitPrice(found, line.unit || "باكت")
+            : Number(found[cfg.catalogPrice] || 0))
+        : line.price });
+  };
+  const pickUnit = (line, unit) => {
+    const found = catalog.find((c) => c.id === Number(line.item));
+    update(line.key, { unit,
+      price: found ? unitPrice(found, unit) : line.price });
   };
   return (
     <div className="invoice-lines">
@@ -1068,8 +1113,15 @@ function InvoiceLines({ endpoint, lines, setLines, form, loading }) {
                     onChange={(e) => pick(line, e.target.value)}>
               <option value="">اختر…</option>
               {catalog.map((c) => (
-                <option key={c.id} value={c.id}>{labelOf(c)}{["medicines", "items"].includes(cfg.catalog) ? ` — المتاح ${Number(c.quantity || 0)}` : ""}</option>))}
+                <option key={c.id} value={c.id}>{labelOf(c)}{cfg.catalog === "medicines" ? ` — المتاح ${formatStock(c)}` : cfg.catalog === "items" ? ` — المتاح ${Number(c.quantity || 0)}` : ""}</option>))}
             </select></label>
+          {endpoint === "pharmacy-invoices" &&
+            <label className="field qty"><span>الوحدة</span>
+              <select value={line.unit || "باكت"}
+                      onChange={(e) => pickUnit(line, e.target.value)}>
+                {MEDICINE_UNITS.map((u) =>
+                  <option key={u} value={u}>{u}</option>)}
+              </select></label>}
           <label className="field qty"><span>الكمية</span>
             <input type="number" min="0" step="0.01" value={line.quantity}
                    onChange={(e) => update(line.key, { quantity: e.target.value })} /></label>
@@ -1172,6 +1224,11 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const lineToken = useRef(0);
   const originalLinesRef = useRef([]);
   const columns = useMemo(() => {
+    if (entity.endpoint === "medicines")
+      return entity.fields.filter(([n]) =>
+        ["code", "name_ar", "packets_per_carton", "strips_per_packet",
+         "pills_per_strip", "sale_price", "pill_price", "stock_breakdown"]
+          .includes(n));
     const money = ["amount","total_amount","net_amount","remaining_amount","price","debit","credit","status","is_posted","payment_type"];
     const base = entity.fields.filter(([n]) => n !== "password");
     const picked = base.slice(0, 5);
@@ -1204,6 +1261,21 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       initial[name] = row ? row[name] ?? (type === "checkbox" ? false : "")
                           : type === "checkbox" ? name === "is_active" : "";
     }
+    if (entity.endpoint === "medicines") {
+      if (!row) Object.assign(initial,
+        { packets_per_carton: 1, strips_per_packet: 1, pills_per_strip: 10 });
+      else {
+        if (!initial.packets_per_carton) initial.packets_per_carton = 1;
+        initial.strips_per_packet = row.strips_per_packet ?? row.unit_contains ?? 1;
+        if (!initial.pills_per_strip) initial.pills_per_strip = 1;
+      }
+      const prices = medicinePrices(initial);
+      Object.assign(initial, { carton_price: prices.carton,
+        strip_price: prices.strip, pill_price: prices.pill,
+        half_pill_price: prices.halfPill, stock_breakdown: formatStock(initial) });
+    }
+    if (entity.endpoint === "pharmacy-invoice-items" && !initial.unit)
+      initial.unit = "باكت";
     setForm(initial);
     setDeletedLineIds([]);
     setLinesLoadFailed(false);
@@ -1241,7 +1313,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
             const qm = String(r.barcode || "").match(/#q([0-9.]+)$/);
             if (qm && (r.quantity == null)) { quantity = Number(qm[1]); price = quantity ? price / quantity : price; }
             return { key: lineKey(), id: r.id, item: r[lineCfg.item],
-                     quantity, price, sale_price: r.sale_price, tax: r.tax, raw: r };
+                     quantity, price, unit: r.unit || "باكت",
+                     sale_price: r.sale_price, tax: r.tax, raw: r };
           }));
         } else if (markerLines?.length) setLines(markerLines);
         else if (entity.endpoint === "bookings" && row.clinic)
@@ -1301,6 +1374,20 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
           next.insurance_pay_rate = person.insurance_rate;
       }
     }
+    if (entity.endpoint === "medicines" &&
+        ["packets_per_carton", "strips_per_packet", "pills_per_strip",
+         "sale_price", "quantity"].includes(name)) {
+      const prices = medicinePrices(next);
+      Object.assign(next, { carton_price: prices.carton,
+        strip_price: prices.strip, pill_price: prices.pill,
+        half_pill_price: prices.halfPill, stock_breakdown: formatStock(next) });
+    }
+    if (entity.endpoint === "pharmacy-invoice-items" &&
+        ["medicine", "unit"].includes(name)) {
+      const med = (optionsCache.get("medicines") || pageCache.get("medicines") || [])
+        .find((r) => r.id === Number(next.medicine));
+      if (med) next.sale_price = unitPrice(med, next.unit || "باكت");
+    }
     return next;
   }), [entity.endpoint]);
 
@@ -1332,6 +1419,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       setError("تاريخ نهاية السنة المالية قبل بدايتها"); return; }
     if (entity.endpoint === "currencies" && !(Number(form.exchange_rate) > 0)) {
       setError("سعر الصرف يجب أن يكون أكبر من صفر"); return; }
+    if (entity.endpoint === "medicines") {
+      const structureError = validateMedicineStructure(form);
+      if (structureError) { setError(structureError); return; }
+    }
     if (entity.endpoint === "insured-persons" &&
         Number(form.insurance_rate || 0) + Number(form.company_rate || 0) > 100) {
       setError("مجموع نسبة التأمين ونسبة الشركة أكبر من 100%"); return; }
@@ -1384,18 +1475,24 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       const catalog = optionsCache.get("medicines") || pageCache.get("medicines") ||
         listOf(await request(`/medicines/?page_size=500`));
       const requested = new Map(), available = new Map();
-      for (const line of lines)
+      for (const line of lines) {
+        const med = catalog.find((r) => r.id === Number(line.item));
         requested.set(Number(line.item),
-          (requested.get(Number(line.item)) || 0) + Number(line.quantity || 0));
+          (requested.get(Number(line.item)) || 0) +
+            lineStockPackets(med, line.quantity, line.unit));
+      }
       for (const med of catalog) available.set(med.id, Number(med.quantity || 0));
       if (editing.id && pharmacyCounted(editing))
-        for (const line of originalLinesRef.current)
+        for (const line of originalLinesRef.current) {
+          const med = catalog.find((r) => r.id === Number(line.medicine));
           available.set(Number(line.medicine),
-            (available.get(Number(line.medicine)) || 0) + Number(line.quantity || 0));
+            (available.get(Number(line.medicine)) || 0) +
+              lineStockPackets(med, line.quantity, line.unit));
+        }
       for (const [medicineId, qty] of requested) {
         const med = catalog.find((r) => r.id === medicineId);
         if (qty > (available.get(medicineId) || 0) + 0.000001) {
-          setError(`المخزون لا يكفي لصرف «${med?.name_ar || medicineId}»: المتاح ${available.get(medicineId) || 0} والمطلوب ${qty}`);
+          setError(`المخزون لا يكفي لصرف «${med?.name_ar || medicineId}»: المتاح ${med ? formatStock(med) : available.get(medicineId) || 0} والمطلوب ${Math.round(qty * 10000) / 10000} باكت`);
           return;
         }
       }
@@ -1413,9 +1510,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         const available = Number(med?.quantity || 0) +
           (editing.id && pharmacyCounted(oldParent) &&
            Number(editing.medicine) === Number(form.medicine)
-            ? Number(editing.quantity || 0) : 0);
-        if (Number(form.quantity || 0) > available + 0.000001) {
-          setError(`المخزون لا يكفي لصرف «${med?.name_ar || form.medicine}»: المتاح ${available} والمطلوب ${form.quantity}`);
+            ? lineStockPackets(med, editing.quantity, editing.unit) : 0);
+        const wanted = lineStockPackets(med, form.quantity, form.unit);
+        if (wanted > available + 0.000001) {
+          setError(`المخزون لا يكفي لصرف «${med?.name_ar || form.medicine}»: المتاح ${med ? formatStock(med) : available} والمطلوب ${form.quantity} ${form.unit || "باكت"}`);
           return;
         }
       }
@@ -1423,6 +1521,9 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     const payError = validatePayment(entity.endpoint, form);
     if (payError) { setError(payError); return; }
     const body = cleanPaymentBody(entity.endpoint, { ...form });
+    // Computed display-only medicine prices/stock are never stored.
+    for (const name of ["carton_price", "strip_price", "pill_price",
+                        "half_pill_price", "stock_breakdown"]) delete body[name];
     for (const [name, , type] of entity.fields) {
       if (body[name] === "") {
         if (type === "number") body[name] = "0";
@@ -1587,6 +1688,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
           }
           if (["lab-requests", "pharmacy-invoices"].includes(entity.endpoint))
             payload.barcode = found?.barcode || line.raw?.barcode || "";
+          if (entity.endpoint === "pharmacy-invoices")
+            payload.unit = line.unit || "باكت";
           if (line.id)
             await childRequest(`/${lineCfg.child}/${line.id}/`,
               { method: "PATCH", body: JSON.stringify(payload) },
@@ -1710,6 +1813,16 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   };
 
   const cell = (row, [name, , type]) => {
+    if (entity.endpoint === "medicines") {
+      const prices = medicinePrices(row);
+      if (name === "carton_price") return prices.carton;
+      if (name === "strip_price") return prices.strip;
+      if (name === "pill_price") return prices.pill;
+      if (name === "half_pill_price") return prices.halfPill;
+      if (name === "stock_breakdown") return formatStock(row);
+      if (name === "strips_per_packet" && row[name] == null)
+        return row.unit_contains ?? "—";
+    }
     if (type === "relation") return row[`${name}_label`] || "—";
     const value = row[name];
     if (typeof value === "boolean") {
@@ -2392,7 +2505,7 @@ function ReportsPage({ go, goEntity, trace, onBack }) {
       out.push({ key: `pharmacy-invoices-${r.id}`, kind: "pharmacy", ep: "pharmacy-invoices", row: r,
         title: "صيدلية", date: r.invoice_date, code: r.code,
         meta: [nameOf("doctors", r.doctor)].filter((x) => x !== "—").join(" • "),
-        items: its.length ? its.map((i) => ({ name: nameOf("medicines", i.medicine),
+        items: its.length ? its.map((i) => ({ name: `${nameOf("medicines", i.medicine)} (${i.unit || "باكت"})`,
           qty: Number(i.quantity || 0), price: Number(i.sale_price || 0),
           amount: Number(i.quantity || 0) * Number(i.sale_price || 0) }))
           : [{ name: "فاتورة صيدلية (بلا بنود مدخلة)", qty: 1, price: total, amount: total }],

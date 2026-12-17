@@ -906,6 +906,25 @@ alter table public.lab_requests add column if not exists insured_person bigint r
 alter table public.lab_requests add column if not exists insurance_card_number varchar(60) default '' not null;
 alter table public.pharmacy_invoices add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
 alter table public.pharmacy_invoices add column if not exists insurance_card_number varchar(60) default '' not null;
+-- Medicine packaging units: كرتون > باكت > شريط > حبة > نص حبة.
+-- Stock (medicines.quantity) and prices are per باكت; a pharmacy line's
+-- unit converts to packets in the inventory triggers below.
+alter table public.medicines add column if not exists packets_per_carton integer default 1 not null;
+alter table public.medicines add column if not exists strips_per_packet integer default 1 not null;
+alter table public.medicines add column if not exists pills_per_strip integer default 1 not null;
+alter table public.medicines alter column quantity type numeric(18,4);
+update public.medicines set strips_per_packet = unit_contains
+  where strips_per_packet = 1 and unit_contains > 1;
+alter table public.pharmacy_invoice_items add column if not exists unit varchar(20) default 'باكت' not null;
+do $$ begin
+  alter table public.medicines add constraint medicines_packaging_positive
+    check (packets_per_carton >= 1 and strips_per_packet >= 1
+           and pills_per_strip >= 1);
+exception when duplicate_object then null; end $$;
+do $$ begin
+  alter table public.pharmacy_invoice_items add constraint pharmacy_items_unit_valid
+    check (unit in ('كرتون', 'باكت', 'شريط', 'حبة', 'نص حبة'));
+exception when duplicate_object then null; end $$;
 create index if not exists bookings_insured_person_idx on public.bookings (insured_person);
 create index if not exists radiology_requests_insured_person_idx on public.radiology_requests (insured_person);
 create index if not exists lab_requests_insured_person_idx on public.lab_requests (insured_person);
@@ -1569,6 +1588,31 @@ returns boolean language sql immutable as $$
      and coalesce(nullif(btrim(p_status), ''), 'مصروفة') = 'مصروفة'
 $$;
 
+
+-- Packets equivalent of a pharmacy line sold by كرتون/باكت/شريط/حبة/نص حبة.
+create or replace function public.medicine_line_packets(
+  p_medicine bigint, p_quantity numeric, p_unit text)
+returns numeric language plpgsql stable as $$
+declare med record;
+begin
+  select packets_per_carton, strips_per_packet, unit_contains,
+         pills_per_strip into med
+    from public.medicines where id = p_medicine;
+  if not found then return coalesce(p_quantity, 0); end if;
+  return coalesce(p_quantity, 0) * case coalesce(p_unit, 'باكت')
+    when 'كرتون' then greatest(coalesce(med.packets_per_carton, 1), 1)
+    when 'شريط' then 1.0 / greatest(
+      coalesce(nullif(med.strips_per_packet, 0), med.unit_contains, 1), 1)
+    when 'حبة' then 1.0 / (greatest(
+        coalesce(nullif(med.strips_per_packet, 0), med.unit_contains, 1), 1)
+      * greatest(coalesce(med.pills_per_strip, 1), 1))
+    when 'نص حبة' then 0.5 / (greatest(
+        coalesce(nullif(med.strips_per_packet, 0), med.unit_contains, 1), 1)
+      * greatest(coalesce(med.pills_per_strip, 1), 1))
+    else 1 end;
+end;
+$$;
+
 create or replace function public.pharmacy_item_inventory()
 returns trigger language plpgsql as $$
 declare old_counted boolean := false; new_counted boolean := false;
@@ -1582,14 +1626,16 @@ begin
     -- Parent already gone means this delete is the invoice cascade; the
     -- invoice BEFORE DELETE trigger already restored every line.
     if old_counted then
-      perform public.adjust_inventory_stock('medicines', old.medicine, old.quantity);
+      perform public.adjust_inventory_stock('medicines', old.medicine,
+        public.medicine_line_packets(old.medicine, old.quantity, old.unit));
     end if;
   end if;
   if tg_op in ('INSERT', 'UPDATE') then
     select public.pharmacy_invoice_counted(status, is_active) into new_counted
       from public.pharmacy_invoices where id = new.invoice;
     if new_counted then
-      perform public.adjust_inventory_stock('medicines', new.medicine, -new.quantity);
+      perform public.adjust_inventory_stock('medicines', new.medicine,
+        -public.medicine_line_packets(new.medicine, new.quantity, new.unit));
     end if;
     return new;
   end if;
@@ -1604,7 +1650,8 @@ begin
   if tg_op = 'DELETE' then
     if public.pharmacy_invoice_counted(old.status, old.is_active) then
       for line in
-        select medicine, sum(quantity) as qty
+        select medicine,
+               sum(public.medicine_line_packets(medicine, quantity, unit)) as qty
           from public.pharmacy_invoice_items
          where invoice = old.id group by medicine order by medicine
       loop
@@ -1616,7 +1663,8 @@ begin
   if public.pharmacy_invoice_counted(old.status, old.is_active)
      is distinct from public.pharmacy_invoice_counted(new.status, new.is_active) then
     for line in
-      select medicine, sum(quantity) as qty
+      select medicine,
+             sum(public.medicine_line_packets(medicine, quantity, unit)) as qty
         from public.pharmacy_invoice_items
        where invoice = old.id group by medicine order by medicine
     loop

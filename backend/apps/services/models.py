@@ -311,9 +311,22 @@ class Medicine(Coded):
                                      verbose_name="أصغر وحدة")
     unit_name = models.CharField(max_length=50, default="باكت", verbose_name="الوحدة")
     unit_contains = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)], verbose_name="تحتوي على")
-    purchase_price = models.DecimalField(verbose_name="سعر الشراء", **MONEY)
-    sale_price = models.DecimalField(verbose_name="سعر البيع", **MONEY)
-    quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
+    # Packaging: كرتون > باكت > شريط > حبة. Stock and prices are per باكت;
+    # strip/pill/half-pill prices and stock effects derive automatically.
+    packets_per_carton = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)],
+        verbose_name="باكتات في الكرتون")
+    strips_per_packet = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)],
+        verbose_name="أشرطة في الباكت")
+    pills_per_strip = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)],
+        verbose_name="حبات في الشريط")
+    purchase_price = models.DecimalField(verbose_name="سعر شراء الباكت", **MONEY)
+    sale_price = models.DecimalField(verbose_name="سعر بيع الباكت", **MONEY)
+    quantity = models.DecimalField(
+        max_digits=18, decimal_places=4, default=0,
+        validators=[MinValueValidator(0)], verbose_name="المخزون (باكت)")
     supplier = models.ForeignKey(Supplier, null=True, blank=True,
                                  related_name="medicines", verbose_name="المورد",
                                  **PROTECT)
@@ -325,6 +338,25 @@ class Medicine(Coded):
     def __str__(self):
         return f"{self.code} - {self.name_ar}"
 
+    @property
+    def pills_per_packet(self):
+        return (self.strips_per_packet or self.unit_contains or 1) * \
+            (self.pills_per_strip or 1)
+
+    def unit_factor_packets(self, unit):
+        """How many packets one `unit` equals (stock is in packets)."""
+        from decimal import Decimal
+        strips = self.strips_per_packet or self.unit_contains or 1
+        return {
+            "كرتون": Decimal(self.packets_per_carton or 1),
+            "شريط": Decimal(1) / strips,
+            "حبة": Decimal(1) / self.pills_per_packet,
+            "نص حبة": Decimal("0.5") / self.pills_per_packet,
+        }.get(unit, Decimal(1))
+
+    def unit_price(self, unit):
+        return (self.sale_price * self.unit_factor_packets(unit)).quantize(
+            self.sale_price.__class__("0.01"))
 
     def save(self, *args, **kwargs):
         if not self.barcode:
@@ -391,8 +423,13 @@ class PharmacyInvoiceItem(TimeStamped):
     medicine = models.ForeignKey(Medicine, related_name="invoice_items",
                                  verbose_name="العلاج", **PROTECT)
     barcode = models.CharField(max_length=60, blank=True, verbose_name="الباركود")
+    unit = models.CharField(
+        max_length=20, default="باكت",
+        choices=[(u, u) for u in
+                 ("كرتون", "باكت", "شريط", "حبة", "نص حبة")],
+        verbose_name="الوحدة")
     quantity = models.DecimalField(verbose_name="الكمية", **MONEY)
-    sale_price = models.DecimalField(verbose_name="سعر البيع", **MONEY)
+    sale_price = models.DecimalField(verbose_name="سعر الوحدة", **MONEY)
 
     class Meta:
         verbose_name = "بند فاتورة صيدلية"

@@ -241,3 +241,48 @@ class AssignedScopeTests(APITestCase):
         self.assertEqual(
             Medicine.objects.get(pk=medicine["id"]).quantity, Decimal("20"))
         self.assertFalse(PharmacyInvoice.objects.filter(pk=invoice["id"]).exists())
+
+    def test_medicine_packaging_units_pricing_and_stock(self):
+        from decimal import Decimal
+
+        from apps.services.models import Medicine
+
+        # كرتون 10 باكت، الباكت شريطين، الشريط 10 حبات، الباكت بـ750
+        medicine = self.client.post("/api/medicines/", {
+            "name_ar": "علاج وحدات", "quantity": "20",
+            "packets_per_carton": 10, "strips_per_packet": 2,
+            "pills_per_strip": 10,
+            "purchase_price": "500", "sale_price": "750"}, format="json")
+        self.assertEqual(medicine.status_code, 201, medicine.content)
+        med = Medicine.objects.get(pk=medicine.data["id"])
+        self.assertEqual(med.unit_price("كرتون"), Decimal("7500.00"))
+        self.assertEqual(med.unit_price("شريط"), Decimal("375.00"))
+        self.assertEqual(med.unit_price("حبة"), Decimal("37.50"))
+        self.assertEqual(med.unit_price("نص حبة"), Decimal("18.75"))
+
+        invoice = self.client.post("/api/pharmacy-invoices/", {
+            "invoice_date": "2026-01-05", "total_amount": "56.25",
+            "discount": "0", "paid_amount": "56.25", "status": "مصروفة"},
+            format="json").data
+        # One pill + one half pill: stock drops by 1.5/20 packet.
+        for unit, price in [("حبة", "37.50"), ("نص حبة", "18.75")]:
+            sale = self.client.post("/api/pharmacy-invoice-items/", {
+                "invoice": invoice["id"], "medicine": med.id,
+                "unit": unit, "quantity": "1", "sale_price": price},
+                format="json")
+            self.assertEqual(sale.status_code, 201, sale.content)
+            self.assertEqual(sale.data["unit"], unit)
+        med.refresh_from_db()
+        self.assertEqual(med.quantity, Decimal("19.9250"))
+        # One carton deducts 10 packets; deleting the invoice restores all.
+        sale = self.client.post("/api/pharmacy-invoice-items/", {
+            "invoice": invoice["id"], "medicine": med.id,
+            "unit": "كرتون", "quantity": "1", "sale_price": "7500"},
+            format="json")
+        self.assertEqual(sale.status_code, 201, sale.content)
+        med.refresh_from_db()
+        self.assertEqual(med.quantity, Decimal("9.9250"))
+        res = self.client.delete(f"/api/pharmacy-invoices/{invoice['id']}/")
+        self.assertEqual(res.status_code, 204, res.content)
+        med.refresh_from_db()
+        self.assertEqual(med.quantity, Decimal("20.0000"))

@@ -268,9 +268,17 @@ export const GROUPS = [
       rel("category", "التصنيف", "medicine-categories"),
       t("name_ar", "اسم العلاج"), t("name_en", "الاسم بالإنجليزي"),
       t("dosage_form", "الشكل الدوائي"), t("concentration", "التركيز"),
-      t("smallest_unit", "أصغر وحدة"), t("unit_name", "الوحدة"),
-      n("unit_contains", "تحتوي على"), n("purchase_price", "سعر الشراء"),
-      n("sale_price", "سعر البيع"), n("quantity", "الكمية"),
+      n("packets_per_carton", "باكتات في الكرتون"),
+      n("strips_per_packet", "أشرطة في الباكت"),
+      n("pills_per_strip", "حبات في الشريط"),
+      n("purchase_price", "سعر شراء الباكت"),
+      n("sale_price", "سعر بيع الباكت"),
+      auto("carton_price", "سعر الكرتون (تلقائي)"),
+      auto("strip_price", "سعر الشريط (تلقائي)"),
+      auto("pill_price", "سعر الحبة (تلقائي)"),
+      auto("half_pill_price", "سعر نص الحبة (تلقائي)"),
+      n("quantity", "المخزون (باكت)"),
+      auto("stock_breakdown", "المخزون مفصّل (تلقائي)"),
       rel("supplier", "المورد", "suppliers"), active]],
     ["pharmacy-invoices", "فواتير الصيدلية", [
       code, d("invoice_date", "تاريخ الفاتورة"),
@@ -287,7 +295,8 @@ export const GROUPS = [
     ["pharmacy-invoice-items", "بنود فواتير الصيدلية", [
       rel("invoice", "الفاتورة", "pharmacy-invoices"),
       rel("medicine", "العلاج", "medicines"), auto("barcode", "الباركود (تلقائي)"),
-      n("quantity", "الكمية"), n("sale_price", "سعر البيع")]],
+      sel("unit", "الوحدة", ["كرتون", "باكت", "شريط", "حبة", "نص حبة"]),
+      n("quantity", "الكمية"), n("sale_price", "سعر الوحدة (تلقائي)")]],
   ]],
 ];
 

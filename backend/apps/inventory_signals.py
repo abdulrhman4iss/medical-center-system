@@ -75,16 +75,25 @@ def _validate_and_apply(product_model, deltas, apply=False):
                     "تغيّر المخزون أثناء الحفظ — حدّث الصفحة وأعد المحاولة")
 
 
+def _stock_qty(line):
+    """Stock effect of a line: pharmacy units convert to packets."""
+    if isinstance(line, PharmacyInvoiceItem):
+        medicine = Medicine.objects.filter(pk=line.medicine_id).first()
+        if medicine is not None:
+            return line.quantity * medicine.unit_factor_packets(line.unit)
+    return line.quantity
+
+
 def _item_deltas(instance, old):
     parent_model, product_model, product_field, sign, counted = CONFIG[type(instance)]
     deltas = defaultdict(Decimal)
     if old is not None:
         old_parent = parent_model.objects.filter(pk=old.invoice_id).first()
         if counted(old_parent):
-            deltas[getattr(old, f"{product_field}_id")] -= sign * old.quantity
+            deltas[getattr(old, f"{product_field}_id")] -= sign * _stock_qty(old)
     new_parent = parent_model.objects.filter(pk=instance.invoice_id).first()
     if counted(new_parent):
-        deltas[getattr(instance, f"{product_field}_id")] += sign * instance.quantity
+        deltas[getattr(instance, f"{product_field}_id")] += sign * _stock_qty(instance)
     return product_model, {k: v for k, v in deltas.items() if v}
 
 
@@ -126,7 +135,7 @@ def _item_pre_delete(sender, instance, **kwargs):
     parent = parent_model.objects.filter(pk=instance.invoice_id).first()
     deltas = {}
     if counted(parent):
-        deltas[getattr(instance, f"{product_field}_id")] = -sign * instance.quantity
+        deltas[getattr(instance, f"{product_field}_id")] = -sign * _stock_qty(instance)
     _validate_and_apply(product_model, deltas)
     instance._inventory_product_model = product_model
     instance._inventory_deltas = deltas
@@ -148,10 +157,8 @@ def _header_deltas(instance, old):
         return product_model, {}
     factor = sign if counted(instance) else -sign
     deltas = defaultdict(Decimal)
-    lines = item_model.objects.filter(invoice_id=instance.pk) \
-        .values_list(f"{product_field}_id", "quantity")
-    for product_id, quantity in lines:
-        deltas[product_id] += factor * quantity
+    for line in item_model.objects.filter(invoice_id=instance.pk):
+        deltas[getattr(line, f"{product_field}_id")] += factor * _stock_qty(line)
     return product_model, {k: v for k, v in deltas.items() if v}
 
 
