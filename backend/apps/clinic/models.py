@@ -3,7 +3,8 @@ from django.db import models
 
 from apps.accounting.models import Customer, InsuredPerson
 from apps.common import (MONEY, PERCENT, Coded, TimeStamped,
-                         clean_payment_fields, validate_invoice)
+                         clean_payment_fields, normalize_arabic_name,
+                         validate_invoice)
 
 PROTECT = dict(on_delete=models.PROTECT)
 CASCADE = dict(on_delete=models.CASCADE)
@@ -17,6 +18,21 @@ class Clinic(Coded):
     class Meta(Coded.Meta):
         verbose_name = "عيادة"
         verbose_name_plural = "العيادات"
+
+    def clean(self):
+        # Same clinic under another spelling (باطنية/باطنيه) is a duplicate:
+        # it would hide the doctors linked to the original record.
+        mine = normalize_arabic_name(self.name_ar)
+        for other in Clinic.objects.exclude(pk=self.pk):
+            if mine and normalize_arabic_name(other.name_ar) == mine:
+                from django.core.exceptions import ValidationError
+                raise ValidationError(
+                    f"توجد عيادة بنفس الاسم «{other.name_ar}» — "
+                    "اخترها من القائمة بدل إنشاء عيادة مكررة بكتابة مختلفة")
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} - {self.name_ar}"
@@ -140,7 +156,10 @@ class Booking(Coded):
             from django.core.exceptions import ValidationError
             raise ValidationError("اختر العيادة أولًا ثم الطبيب المرتبط بها")
         if self.doctor_id and self.clinic_id and \
-                self.doctor.clinic_id != self.clinic_id:
+                self.doctor.clinic_id != self.clinic_id and not (
+                    self.doctor.clinic_id and normalize_arabic_name(
+                        self.doctor.clinic.name_ar) ==
+                    normalize_arabic_name(self.clinic.name_ar)):
             from django.core.exceptions import ValidationError
             raise ValidationError(
                 "الطبيب المختار غير مرتبط بهذه العيادة — "

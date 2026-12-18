@@ -11,6 +11,21 @@ PERCENT = dict(max_digits=5, decimal_places=2, default=0,
                validators=[MinValueValidator(Decimal(0)), MaxValueValidator(Decimal(100))])
 
 
+def normalize_arabic_name(value):
+    """Forgive ة/ه, hamza forms, ى/ي, diacritics, tatweel, spacing,
+    punctuation and a leading ال (باطنية == باطنيه == الباطنية)."""
+    import re
+    text = str(value or "").lower()
+    text = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    text = re.sub(r"[ً-ٰٟـ]", "", text)
+    text = text.translate(str.maketrans(
+        {"إ": "ا", "أ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي",
+         "ؤ": "و", "ئ": "ي"}))
+    words = re.findall(r"[^\W_]+", text, flags=re.UNICODE)
+    return " ".join(w[2:] if len(w) > 3 and w.startswith("ال") else w
+                    for w in words)
+
+
 
 def validate_invoice(total, discount, paid=None, payment_type=None,
                      insurance_rate=0, insurance_company_id=None, tax=0):

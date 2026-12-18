@@ -11,6 +11,7 @@ import { MEDICINE_UNITS, unitPrice, medicinePrices, lineStockPackets,
 import { linkedPatientIds, groupPatients } from "./doctorPatients.js";
 import { filterDoctorsByClinic, doctorBelongsToClinic,
   validateClinicDoctor } from "./clinicDoctors.js";
+import { validateClinicName } from "./arabicNames.js";
 import { PENDING_PAYMENT, ORDER_ENDPOINTS, awaitingPayment, buildQueues,
   bookingStatusAfterOrder, canDoctorOrder, confirmPaymentPatch, docNet,
   orderPrefill, patientDue, paymentConfirmed, validateWorkflow }
@@ -334,7 +335,12 @@ function localPrepare(db, endpoint, row) {
   Object.assign(row, cleanPaymentBody(endpoint, row));
   const payError = validatePayment(endpoint, row);
   if (payError) throw new Error(payError);
-  const clinicError = validateClinicDoctor(endpoint, row, db.doctors || []);
+  if (endpoint === "clinics") {
+    const dupError = validateClinicName(db.clinics || [], row.name_ar, row.id);
+    if (dupError) throw new Error(dupError);
+  }
+  const clinicError = validateClinicDoctor(endpoint, row, db.doctors || [],
+    db.clinics || []);
   if (clinicError) throw new Error(clinicError);
   if (["pharmacy-invoice-items", "purchase-invoice-items"].includes(endpoint) &&
       !(num("quantity") > 0))
@@ -905,6 +911,8 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing, f
   const [name, label, type, extra] = field;
   let options = useOptions(type === "relation" ? extra : null);
   const groups = useOptions(name === "insured_person" ? "insurance-groups" : null);
+  const clinicRows = useOptions(
+    extra === "doctors" && form && "clinic" in form ? "clinics" : null);
   const isPatientPicker = name === "patient" && extra === "patients";
   const doctorBookings = useOptions(isPatientPicker ? "bookings" : null);
   const doctorDiagnoses = useOptions(isPatientPicker ? "diagnoses" : null);
@@ -918,7 +926,7 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing, f
     options = filterPaymentMethods(options, form?.payment_type, value);
   const isClinicDoctorPicker = extra === "doctors" && form && "clinic" in form;
   if (isClinicDoctorPicker)
-    options = filterDoctorsByClinic(options, form.clinic, value);
+    options = filterDoctorsByClinic(options, form.clinic, value, clinicRows);
   if (extra === "chart-accounts") options = sortChart(options);
   if (type === "relation")
     options = options.filter((o) => o.is_active !== false || o.id === Number(value));
@@ -1568,8 +1576,13 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     if (workflowError) { setError(workflowError); return; }
     const payError = validatePayment(entity.endpoint, form);
     if (payError) { setError(payError); return; }
+    if (entity.endpoint === "clinics") {
+      const dupError = validateClinicName(allRows, form.name_ar, editing?.id);
+      if (dupError) { setError(dupError); return; }
+    }
     const clinicError = validateClinicDoctor(entity.endpoint, form,
-      optionsCache.get("doctors") || pageCache.get("doctors") || []);
+      optionsCache.get("doctors") || pageCache.get("doctors") || [],
+      optionsCache.get("clinics") || pageCache.get("clinics") || []);
     if (clinicError) { setError(clinicError); return; }
     const body = cleanPaymentBody(entity.endpoint, { ...form });
     // Computed display-only medicine prices/stock are never stored.

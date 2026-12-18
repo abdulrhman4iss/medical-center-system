@@ -1806,3 +1806,40 @@ drop trigger if exists purchase_invoices_inventory on public.purchase_invoices;
 create trigger purchase_invoices_inventory
   before update of is_active or delete on public.purchase_invoices
   for each row execute function public.purchase_invoice_inventory();
+
+-- Arabic clinic-name normalization: باطنية == باطنيه == الباطنية, so the
+-- same clinic cannot be created twice under two spellings (the duplicate
+-- would hide the doctors linked to the original record).
+create or replace function public.normalize_arabic_name(value text)
+returns text language sql immutable as $$
+  select coalesce(string_agg(
+    case when length(w) > 3 and w like 'ال%' then substr(w, 3) else w end,
+    ' '), '')
+  from unnest(regexp_split_to_array(
+    regexp_replace(
+      translate(lower(coalesce(value, '')),
+        'إأآٱةىؤئ٠١٢٣٤٥٦٧٨٩', 'ااااهيوي0123456789'),
+      '[ً-ٰٟـ]+', '', 'g'),
+    '[^[:alnum:]]+')) as w
+  where w <> '';
+$$;
+create or replace function public.reject_duplicate_clinic_name()
+returns trigger language plpgsql as $$
+declare existing text;
+begin
+  select name_ar into existing from public.clinics
+   where id is distinct from new.id
+     and public.normalize_arabic_name(name_ar) =
+         public.normalize_arabic_name(new.name_ar)
+     and public.normalize_arabic_name(new.name_ar) <> ''
+   limit 1;
+  if existing is not null then
+    raise exception 'توجد عيادة بنفس الاسم «%» — اخترها من القائمة بدل إنشاء عيادة مكررة بكتابة مختلفة', existing;
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists clinics_no_duplicate_name on public.clinics;
+create trigger clinics_no_duplicate_name
+  before insert or update of name_ar on public.clinics
+  for each row execute function public.reject_duplicate_clinic_name();
