@@ -898,6 +898,11 @@ alter table public.pharmacy_invoices add column if not exists notes text default
 -- Payment-type dependent fields: insured person + insurance card number.
 alter table public.insured_persons add column if not exists card_number varchar(60) default '' not null;
 alter table public.patients add column if not exists insurance_card_number varchar(60) default '' not null;
+-- One primary file per patient: national id unique when present, so the
+-- same person cannot get a second file splitting visit history.
+alter table public.patients add column if not exists national_id varchar(40) default '' not null;
+create unique index if not exists patients_national_id_unique
+  on public.patients (national_id) where national_id <> '';
 alter table public.bookings add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;
 alter table public.bookings add column if not exists insurance_card_number varchar(60) default '' not null;
 alter table public.radiology_requests add column if not exists insured_person bigint references public.insured_persons(id) on delete restrict;

@@ -977,3 +977,19 @@ aside{will-change:transform}
 .workflow-actions button{min-height:40px}
 .workflow-empty{padding:18px;color:var(--muted);font-weight:700}
 @media(max-width:560px){.workflow-actions button{flex:1 1 140px}}
+
+/* Patient primary file: history timeline + print */
+.history-meta{color:var(--muted);font-weight:650;line-height:1.8;margin:6px 0}
+.timeline{display:grid;gap:10px;margin:12px 0;max-height:55dvh;overflow:auto}
+.timeline-item{display:flex;gap:12px;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--raised)}
+.timeline-date{flex:0 0 92px;font-weight:800;color:var(--teal);font-variant-numeric:tabular-nums}
+.timeline-body{min-width:0;line-height:1.7;overflow-wrap:anywhere}
+@media(max-width:560px){.timeline-item{flex-direction:column;gap:4px}.timeline-date{flex:none}}
+@media print{
+  body:has(.patient-history) main,body:has(.patient-history) aside,
+  body:has(.patient-history) header{display:none!important}
+  .patient-history{position:static!important;max-height:none!important;overflow:visible!important;box-shadow:none!important;border:none!important}
+  .patient-history .timeline{max-height:none;overflow:visible}
+  .patient-history .no-print{display:none!important}
+  .overlay:has(.patient-history){position:static!important;background:none!important;padding:0!important}
+}

@@ -148,7 +148,7 @@ export const GROUPS = [
       sel("gender", "الجنس", ["ذكر", "أنثى"]), t("nationality", "الجنسية"), t("country", "الدولة"),
       ...contact, active]],
     ["patients", "المرضى", [
-      code, t("name_ar", "اسم المريض"), t("name_en", "الاسم بالإنجليزي"),
+      code, t("national_id", "رقم الهوية"), t("name_ar", "اسم المريض"), t("name_en", "الاسم بالإنجليزي"),
       d("birth_date", "تاريخ الميلاد"), t("blood_type", "فصيلة الدم"),
       n("height", "الطول"), n("weight", "الوزن"),
       ta("health_status", "الحالة الصحية"),

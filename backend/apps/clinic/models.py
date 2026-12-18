@@ -68,6 +68,8 @@ class Doctor(Coded):
 
 class Patient(Coded):
     TYPE = [("فردي", "فردي"), ("عميل", "عميل"), ("تأمين", "تأمين")]
+    national_id = models.CharField(max_length=40, blank=True,
+                                   verbose_name="رقم الهوية")
     name_ar = models.CharField(max_length=255, verbose_name="اسم المريض")
     name_en = models.CharField(max_length=255, blank=True, verbose_name="الاسم بالإنجليزي")
     birth_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الميلاد")
@@ -98,6 +100,28 @@ class Patient(Coded):
     class Meta(Coded.Meta):
         verbose_name = "مريض"
         verbose_name_plural = "المرضى"
+        constraints = [models.UniqueConstraint(
+            condition=models.Q(national_id__gt=""), fields=["national_id"],
+            name="patient_national_id_unique")]
+
+    def clean(self):
+        # One primary file per person; a duplicate splits visit history.
+        from django.core.exceptions import ValidationError
+        digits = lambda v: "".join(c for c in str(v or "") if c.isdigit())
+        nid, phone = digits(self.national_id), digits(self.phone)[-9:]
+        name = normalize_arabic_name(self.name_ar)
+        for other in Patient.objects.exclude(pk=self.pk):
+            by = ("رقم الهوية" if nid and digits(other.national_id) == nid else
+                  "الهاتف والاسم" if phone and name and
+                  digits(other.phone)[-9:] == phone and
+                  normalize_arabic_name(other.name_ar) == name else
+                  "الاسم وتاريخ الميلاد" if self.birth_date and name and
+                  other.birth_date == self.birth_date and
+                  normalize_arabic_name(other.name_ar) == name else "")
+            if by:
+                raise ValidationError(
+                    f"هذا المريض مسجل أصلًا برقمه الأساسي {other.code} "
+                    f"«{other.name_ar}» (تطابق {by}) — أضف الزيارة على نفس ملفه")
 
     def __str__(self):
         return f"{self.code} - {self.name_ar}"

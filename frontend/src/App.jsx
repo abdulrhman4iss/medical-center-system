@@ -11,7 +11,9 @@ import { MEDICINE_UNITS, unitPrice, medicinePrices, lineStockPackets,
 import { linkedPatientIds, groupPatients } from "./doctorPatients.js";
 import { filterDoctorsByClinic, doctorBelongsToClinic,
   validateClinicDoctor } from "./clinicDoctors.js";
-import { validateClinicName } from "./arabicNames.js";
+import { validateDuplicateName } from "./arabicNames.js";
+import { validatePatient, patientMatchesId, buildPatientTimeline,
+  timelineTotals } from "./patientHistory.js";
 import { PENDING_PAYMENT, ORDER_ENDPOINTS, awaitingPayment, buildQueues,
   bookingStatusAfterOrder, canDoctorOrder, confirmPaymentPatch, docNet,
   orderPrefill, patientDue, paymentConfirmed, validateWorkflow }
@@ -335,9 +337,11 @@ function localPrepare(db, endpoint, row) {
   Object.assign(row, cleanPaymentBody(endpoint, row));
   const payError = validatePayment(endpoint, row);
   if (payError) throw new Error(payError);
-  if (endpoint === "clinics") {
-    const dupError = validateClinicName(db.clinics || [], row.name_ar, row.id);
-    if (dupError) throw new Error(dupError);
+  const dupError = validateDuplicateName(endpoint, db[endpoint] || [], row);
+  if (dupError) throw new Error(dupError);
+  if (endpoint === "patients") {
+    const patientError = validatePatient(db.patients || [], row);
+    if (patientError) throw new Error(patientError);
   }
   const clinicError = validateClinicDoctor(endpoint, row, db.doctors || [],
     db.clinics || []);
@@ -1249,6 +1253,19 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
   const [saving, setSaving] = useState(false);
   const [linesLoadFailed, setLinesLoadFailed] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [history, setHistory] = useState(null); // {patient, timeline} | null
+  const openHistory = async (patient) => {
+    setHistory({ patient, timeline: null });
+    const eps = ["bookings", "diagnoses", "lab-requests", "lab-results",
+      "radiology-requests", "radiology-results", "radiology-services",
+      "pharmacy-invoices", "clinics", "doctors"];
+    const data = {};
+    await Promise.all(eps.map(async (ep) => {
+      data[ep] = pageCache.get(ep) || optionsCache.get(ep) ||
+        listOf(await request(`/${ep}/?page_size=500`).catch(() => ({ results: [] })));
+    }));
+    setHistory({ patient, timeline: buildPatientTimeline(patient, data) });
+  };
   const savingRef = useRef(false);
   const lineCfg = INVOICE_LINES[entity.endpoint];
   const isJournal = entity.endpoint === "journal-entries";
@@ -1260,6 +1277,10 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         ["code", "name_ar", "packets_per_carton", "strips_per_packet",
          "pills_per_strip", "sale_price", "pill_price", "stock_breakdown"]
           .includes(n));
+    if (entity.endpoint === "patients")
+      return entity.fields.filter(([n]) =>
+        ["code", "national_id", "name_ar", "phone", "birth_date",
+         "blood_type", "patient_type"].includes(n));
     const money = ["amount","total_amount","net_amount","remaining_amount","price","debit","credit","status","is_posted","payment_type"];
     const base = entity.fields.filter(([n]) => n !== "password");
     const picked = base.slice(0, 5);
@@ -1281,7 +1302,11 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     () => allRows.map((row) => ({ row, q: norm(JSON.stringify(row)) })), [allRows]);
   const rows = useMemo(() => {
     const nq = norm(debounced);
-    const base = nq ? indexed.filter((x) => x.q.includes(nq)).map((x) => x.row) : allRows;
+    const base = !nq ? allRows
+      : entity.endpoint === "patients"
+        ? allRows.filter((r) => patientMatchesId(r, debounced) ||
+            norm(JSON.stringify(r)).includes(nq))
+        : indexed.filter((x) => x.q.includes(nq)).map((x) => x.row);
     return orderedRows(entity.endpoint, base);
   }, [indexed, allRows, debounced]);
 
@@ -1576,9 +1601,12 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     if (workflowError) { setError(workflowError); return; }
     const payError = validatePayment(entity.endpoint, form);
     if (payError) { setError(payError); return; }
-    if (entity.endpoint === "clinics") {
-      const dupError = validateClinicName(allRows, form.name_ar, editing?.id);
-      if (dupError) { setError(dupError); return; }
+    const dupError = validateDuplicateName(entity.endpoint, allRows,
+      { ...form, id: editing?.id });
+    if (dupError) { setError(dupError); return; }
+    if (entity.endpoint === "patients") {
+      const patientError = validatePatient(allRows, { ...form, id: editing?.id });
+      if (patientError) { setError(patientError); return; }
     }
     const clinicError = validateClinicDoctor(entity.endpoint, form,
       optionsCache.get("doctors") || pageCache.get("doctors") || [],
@@ -1951,6 +1979,8 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
       </div>
       {entity.endpoint === "account-balances" && (
         <div className="page-help">من هنا تدخل أرصدة الحسابات: اضغط «إضافة رصيد»، ثم اختر حسابًا من المستوى السادس فقط والسنة المالية 2026 والعملة (YER / SAR / USD)، واكتب المبلغ في «مدين» أو «دائن» فقط، ثم احفظ. الأرصدة النموذجية الموجودة قابلة للتعديل والحذف.</div>)}
+      {entity.endpoint === "patients" && (
+        <div className="page-help">لكل مريض رقم أساسي واحد ثابت (مثل PAT-0001) لا يتغير، وكل زيارة جديدة تُضاف على نفس ملفه. ابحث بالرقم الأساسي أو رقم الهوية أو الهاتف، واضغط «السجل» لعرض تاريخه كاملًا وطباعته. النظام يمنع إنشاء ملف ثانٍ لنفس الشخص.</div>)}
       {error && <div className="alert">{error}</div>}
       <SearchInput initial={initialSearch} onSearch={onSearch} />
       <div className="card table-wrap">
@@ -1974,6 +2004,9 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
                   {entity.endpoint === "journal-entries" && sourceEndpointOf(row) && (
                     <button onClick={() => onTrace("source", row)}
                             title="فتح المستند المصدر">↩ المصدر</button>)}
+                  {entity.endpoint === "patients" && (
+                    <button onClick={() => openHistory(row)}
+                            title="سجل الزيارات والتاريخ الكامل">🗂 السجل</button>)}
                   <button onClick={() => openForm(row)}>✏️ تعديل</button>
                   <button className="danger" onClick={() => remove(row)}>
                     {confirmDeleteId === row.id ? "⚠️ تأكيد الحذف؟" : "🗑️ حذف"}
@@ -1995,6 +2028,50 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
         <button className="primary" onClick={() => setVisible((v) => v + 200)}>
           عرض المزيد ({rows.length - visible} متبقي)
         </button>)}
+      {history && createPortal(
+        <div className="overlay" onClick={(e) => e.target === e.currentTarget && setHistory(null)}>
+          <div className="modal card patient-history">
+            <div className="modal-head">
+              <h2>🗂 سجل المريض — {history.patient.code} {history.patient.name_ar}</h2>
+              <button type="button" className="back-btn no-print" onClick={() => setHistory(null)}>
+                <span aria-hidden="true">→</span> رجوع</button>
+            </div>
+            <p className="history-meta">
+              الرقم الأساسي: <b>{history.patient.code}</b>
+              {history.patient.national_id ? ` · الهوية: ${history.patient.national_id}` : ""}
+              {history.patient.phone ? ` · الهاتف: ${history.patient.phone}` : ""}
+              {history.patient.birth_date ? ` · الميلاد: ${history.patient.birth_date}` : ""}
+              {history.patient.blood_type ? ` · الفصيلة: ${history.patient.blood_type}` : ""}
+            </p>
+            {!history.timeline ? <p>جارٍ تحميل السجل…</p> : <>
+              <p className="history-meta">
+                الزيارات: <b>{timelineTotals(history.timeline).visits}</b> ·
+                إجمالي الحركات: <b>{fmtMoney(timelineTotals(history.timeline).amount)}</b> ·
+                المدفوع: <b>{fmtMoney(timelineTotals(history.timeline).paid)}</b> ·
+                المتبقي: <b>{fmtMoney(timelineTotals(history.timeline).amount - timelineTotals(history.timeline).paid)}</b>
+              </p>
+              <div className="timeline">
+                {history.timeline.map((t, i) => (
+                  <div className="timeline-item" key={i}>
+                    <div className="timeline-date">{t.date || "—"}</div>
+                    <div className="timeline-body">
+                      <b>{t.kind}</b>{t.code ? ` · ${t.code}` : ""}
+                      {t.title ? <div>{t.title}</div> : null}
+                      {t.detail ? <div className="muted">{t.detail}</div> : null}
+                      {t.status ? <span className="badge on"><i/>{t.status}</span> : null}
+                      {t.amount ? <span> الصافي {fmtMoney(t.amount)} · المدفوع {fmtMoney(t.paid)}</span> : null}
+                    </div>
+                  </div>))}
+                {!history.timeline.length &&
+                  <p className="empty">لا زيارات بعد — أول حجز لهذا الرقم سيظهر هنا ويتراكم فوقه كل جديد.</p>}
+              </div>
+              <div className="form-actions no-print">
+                <button type="button" className="primary" onClick={() => window.print()}>🖨 طباعة السجل / PDF</button>
+                <button type="button" onClick={() => setHistory(null)}>إغلاق</button>
+              </div>
+            </>}
+          </div>
+        </div>, document.querySelector(".layout") || document.body)}
       {editing && createPortal(
         <div className="overlay" onClick={(e) => e.target === e.currentTarget && setEditing(null)}>
           <form className="modal card" onSubmit={save} onFocusCapture={(e)=>{const el=e.target;setTimeout(()=>el.scrollIntoView?.({block:"center",behavior:"smooth"}),280);}}>
