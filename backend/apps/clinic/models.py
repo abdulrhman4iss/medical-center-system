@@ -136,6 +136,15 @@ class Booking(Coded):
         verbose_name_plural = "الحجوزات"
 
     def clean(self):
+        if self.doctor_id and not self.clinic_id:
+            from django.core.exceptions import ValidationError
+            raise ValidationError("اختر العيادة أولًا ثم الطبيب المرتبط بها")
+        if self.doctor_id and self.clinic_id and \
+                self.doctor.clinic_id != self.clinic_id:
+            from django.core.exceptions import ValidationError
+            raise ValidationError(
+                "الطبيب المختار غير مرتبط بهذه العيادة — "
+                "اختر طبيبًا من أطباء العيادة")
         clean_payment_fields(self)
         validate_invoice(self.amount, self.discount, self.paid_amount,
                          self.payment_type, self.insurance_pay_rate,

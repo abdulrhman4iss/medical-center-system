@@ -9,6 +9,8 @@ import { visibleField, cleanPaymentBody, validatePayment,
 import { MEDICINE_UNITS, unitPrice, medicinePrices, lineStockPackets,
   formatStock, validateMedicineStructure } from "./medicineUnits.js";
 import { linkedPatientIds, groupPatients } from "./doctorPatients.js";
+import { filterDoctorsByClinic, doctorBelongsToClinic,
+  validateClinicDoctor } from "./clinicDoctors.js";
 import { PENDING_PAYMENT, ORDER_ENDPOINTS, awaitingPayment, buildQueues,
   bookingStatusAfterOrder, canDoctorOrder, confirmPaymentPatch, docNet,
   orderPrefill, patientDue, paymentConfirmed, validateWorkflow }
@@ -332,6 +334,8 @@ function localPrepare(db, endpoint, row) {
   Object.assign(row, cleanPaymentBody(endpoint, row));
   const payError = validatePayment(endpoint, row);
   if (payError) throw new Error(payError);
+  const clinicError = validateClinicDoctor(endpoint, row, db.doctors || []);
+  if (clinicError) throw new Error(clinicError);
   if (["pharmacy-invoice-items", "purchase-invoice-items"].includes(endpoint) &&
       !(num("quantity") > 0))
     throw new Error("كمية بند الفاتورة يجب أن تكون أكبر من صفر");
@@ -912,6 +916,9 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing, f
       form?.insurance_company, value);
   if (name === "payment_method")
     options = filterPaymentMethods(options, form?.payment_type, value);
+  const isClinicDoctorPicker = extra === "doctors" && form && "clinic" in form;
+  if (isClinicDoctorPicker)
+    options = filterDoctorsByClinic(options, form.clinic, value);
   if (extra === "chart-accounts") options = sortChart(options);
   if (type === "relation")
     options = options.filter((o) => o.is_active !== false || o.id === Number(value));
@@ -948,7 +955,11 @@ const Field = memo(function Field({ field, value, onChange, endpoint, editing, f
         <select value={value ?? ""}
                 onChange={(e) => onChange(name, e.target.value ? Number(e.target.value) : null)}>
           <option value="">{isPatientPicker && form?.doctor
-            ? "مريض جديد / غير محدد…" : "اختر…"}</option>
+            ? "مريض جديد / غير محدد…"
+            : isClinicDoctorPicker && !form?.clinic
+              ? "اختر العيادة أولًا…"
+              : isClinicDoctorPicker && !options.length
+                ? "لا أطباء مرتبطون بهذه العيادة" : "اختر…"}</option>
           {isPatientPicker && form?.doctor ? (() => {
             const { linked, others } = groupPatients(options,
               linkedPatientIds(form.doctor, [doctorBookings, doctorDiagnoses,
@@ -1368,6 +1379,16 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     let next = { ...f, [name]: value };
     if (name === "payment_type" || name === "patient_type")
       next = cleanPaymentBody(entity.endpoint, next);
+    if (name === "clinic" && "doctor" in next && next.doctor) {
+      const doctor = (optionsCache.get("doctors") || pageCache.get("doctors") || [])
+        .find((r) => r.id === Number(next.doctor));
+      if (!doctorBelongsToClinic(doctor, value)) next.doctor = null;
+    }
+    if (name === "doctor" && value && "clinic" in next && !next.clinic) {
+      const doctor = (optionsCache.get("doctors") || pageCache.get("doctors") || [])
+        .find((r) => r.id === Number(value));
+      if (doctor?.clinic) next.clinic = doctor.clinic;
+    }
     if (name === "insurance_company") {
       next.insured_person = null; next.insurance_card_number = "";
     }
@@ -1547,6 +1568,9 @@ function EntityPage({ entity, notify, onBack, onTrace, initialSearch, prefill })
     if (workflowError) { setError(workflowError); return; }
     const payError = validatePayment(entity.endpoint, form);
     if (payError) { setError(payError); return; }
+    const clinicError = validateClinicDoctor(entity.endpoint, form,
+      optionsCache.get("doctors") || pageCache.get("doctors") || []);
+    if (clinicError) { setError(clinicError); return; }
     const body = cleanPaymentBody(entity.endpoint, { ...form });
     // Computed display-only medicine prices/stock are never stored.
     for (const name of ["carton_price", "strip_price", "pill_price",
