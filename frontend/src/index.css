@@ -970,6 +970,9 @@ aside{will-change:transform}
 .workflow-card{padding:16px;min-width:0}
 .workflow-card p{margin:7px 0;color:var(--muted);line-height:1.65;overflow-wrap:anywhere}
 .workflow-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.workflow-items{margin:9px 0;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--raised)}
+.workflow-items b{color:var(--text)}
+.workflow-items ul{margin:6px 0 0;padding-inline-start:18px;color:var(--muted);line-height:1.7;overflow-wrap:anywhere}
 .workflow-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 .workflow-actions button{min-height:40px}
 .workflow-empty{padding:18px;color:var(--muted);font-weight:700}

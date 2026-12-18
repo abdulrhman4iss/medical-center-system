@@ -3073,8 +3073,11 @@ function WorkflowPage({ go, goCreate, notify, onBack }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
   const load = useCallback(async () => {
-    const eps = ["bookings", "patients", "doctors", "lab-requests",
-      "radiology-requests", "pharmacy-invoices", "lab-request-items"];
+    const eps = ["bookings", "patients", "doctors", "clinics",
+      "lab-requests", "radiology-requests", "pharmacy-invoices",
+      "booking-items", "lab-request-items", "radiology-request-items",
+      "pharmacy-invoice-items", "lab-tests", "radiology-services",
+      "medicines"];
     const rows = await Promise.all(eps.map((ep) =>
       request(`/${ep}/?page_size=500`).then(listOf)));
     const next = Object.fromEntries(eps.map((ep, i) => [ep, rows[i]]));
@@ -3123,20 +3126,60 @@ function WorkflowPage({ go, goCreate, notify, onBack }) {
     catch (e) { setError(e.message); }
   };
   const queues = buildQueues(data || {});
-  const docCard = (endpoint, doc, actions) => (
+  // Requested items by name, so reception/lab/radiology/pharmacy see
+  // exactly what the doctor ordered — not only the total.
+  const itemsOf = (endpoint, doc) => {
+    const cfg = {
+      "bookings": ["booking-items", "booking", "clinic", "clinics", "price"],
+      "lab-requests": ["lab-request-items", "request", "test", "lab-tests", "price"],
+      "radiology-requests": ["radiology-request-items", "request", "service", "radiology-services", "price"],
+      "pharmacy-invoices": ["pharmacy-invoice-items", "invoice", "medicine", "medicines", "sale_price"],
+    }[endpoint];
+    if (!cfg) return [];
+    const [child, parent, item, catalog, priceField] = cfg;
+    const rows = (data?.[child] || []).filter(
+      (r) => Number(r[parent]) === Number(doc.id));
+    if (rows.length) return rows.map((r) => {
+      const qty = Number(r.quantity || 1);
+      const unit = r.unit ? ` ${r.unit}` : "";
+      const price = Number(r[priceField] || 0);
+      return `${nameOf(catalog, r[item])} × ${qty}${unit}` +
+        (price ? ` — ${fmtMoney(qty * price)}` : "");
+    });
+    if (endpoint === "bookings" && doc.clinic)
+      return [nameOf("clinics", doc.clinic)];
+    if (endpoint === "radiology-requests" && doc.service)
+      return [nameOf("radiology-services", doc.service)];
+    return [];
+  };
+  const docCard = (endpoint, doc, actions) => {
+    const patient = (data?.patients || []).find(
+      (r) => r.id === Number(doc.patient));
+    const items = itemsOf(endpoint, doc);
+    return (
     <article className="card workflow-card" key={`${endpoint}-${doc.id}`}>
       <div className="workflow-card-head">
         <b>{doc.code || `#${doc.id}`}</b>
         <span className="badge warn"><i />{doc.status || "—"}</span>
       </div>
-      <p>المريض: <b>{nameOf("patients", doc.patient)}</b></p>
+      <p>المريض: <b>{nameOf("patients", doc.patient)}</b>
+        {patient?.blood_type ? ` • فصيلة الدم ${patient.blood_type}` : ""}
+        {patient?.health_status ? ` • ${patient.health_status}` : ""}</p>
       <p>الطبيب: {nameOf("doctors", doc.doctor)}
+        {doc.clinic ? ` • العيادة ${nameOf("clinics", doc.clinic)}` : ""}
         {doc.booking ? ` • الحجز ${nameOf("bookings", doc.booking)}` : ""}</p>
+      {items.length > 0 && <div className="workflow-items">
+        <b>{endpoint === "bookings" ? "الخدمة:" : "المطلوب:"}</b>
+        <ul>{items.map((line, i) => <li key={i}>{line}</li>)}</ul>
+      </div>}
+      {doc.initial_diagnosis &&
+        <p>التشخيص الأولي: {doc.initial_diagnosis}</p>}
       <p>{doc.payment_type || "نقدًا"} • الصافي {fmtMoney(docNet(doc))}
         {" "}• حصة المريض {fmtMoney(patientDue(doc))}
         {" "}• المدفوع {fmtMoney(doc.paid_amount)}</p>
       <div className="workflow-actions">{actions}</div>
     </article>);
+  };
   const section = (title, hint, cards) => (
     <section className="module-group">
       <h2>{title} <span className="badge info"><i />{cards.length}</span></h2>
