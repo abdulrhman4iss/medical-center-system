@@ -40,3 +40,43 @@ export function validateClinicName(clinics, name, excludeId) {
       "اخترها من القائمة بدل إنشاء عيادة مكررة بكتابة مختلفة"
     : "";
 }
+
+// Same user mistake, other catalogs: a lab test / medicine group / radiology
+// service typed with ة vs ه (or hamza variants) must not become a second
+// catalog entry splitting prices and history. People (patients, doctors,
+// customers) are deliberately NOT blocked — two people can share a name.
+// Medicines are scoped by concentration + dosage form, warehouses by
+// branch, insurance groups by company, so legitimate same-name rows pass.
+const DUPLICATE_GUARDS = {
+  clinics: { field: "name_ar", label: "عيادة" },
+  "lab-groups": { field: "name_ar", label: "مجموعة فحوصات" },
+  "lab-tests": { field: "name_ar", label: "فحص" },
+  "medicine-groups": { field: "name_ar", label: "مجموعة علاجات" },
+  "medicine-categories": { field: "name_ar", label: "تصنيف علاجات" },
+  medicines: { field: "name_ar", label: "علاج",
+    scope: ["concentration", "dosage_form"] },
+  "radiology-services": { field: "name_ar", label: "خدمة أشعة" },
+  "insurance-companies": { field: "name_ar", label: "شركة تأمين" },
+  "insurance-groups": { field: "name", label: "جهة تأمين", scope: ["company"] },
+  branches: { field: "name", label: "فرع" },
+  warehouses: { field: "name", label: "مخزن", scope: ["branch"] },
+  items: { field: "name_ar", label: "صنف" },
+};
+
+export function validateDuplicateName(endpoint, rows, row) {
+  const guard = DUPLICATE_GUARDS[endpoint];
+  if (!guard || !row) return "";
+  const name = row[guard.field];
+  if (!normalizeArabicName(name)) return "";
+  const dup = (rows || []).find((r) =>
+    r.id !== Number(row.id) &&
+    sameArabicName(r[guard.field], name) &&
+    (guard.scope || []).every((f) =>
+      sameArabicName(r[f], row[f]) ||
+      String(r[f] ?? "") === String(row[f] ?? "")));
+  return dup
+    ? `توجد ${guard.label} بنفس الاسم «${dup[guard.field]}»` +
+      `${dup.code ? ` (${dup.code})` : ""} — ` +
+      "اخترها من القائمة بدل إنشاء واحدة مكررة بكتابة مختلفة"
+    : "";
+}

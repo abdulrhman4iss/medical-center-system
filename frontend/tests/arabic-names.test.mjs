@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { normalizeArabicName, sameArabicName, findDuplicateClinic,
-  validateClinicName } from "../src/arabicNames.js";
+  validateClinicName, validateDuplicateName } from "../src/arabicNames.js";
 import { filterDoctorsByClinic, validateClinicDoctor }
   from "../src/clinicDoctors.js";
 
@@ -55,5 +55,42 @@ check("booking pair across spellings passes validation", () =>
 check("real mismatch still rejected", () =>
   assert.match(validateClinicDoctor("bookings",
     { clinic: 2, doctor: 1 }, doctors, clinics), /غير مرتبط/));
+
+
+check("catalog duplicates blocked across spellings", () => {
+  assert.match(validateDuplicateName("lab-tests",
+    [{ id: 1, code: "LAB-1", name_ar: "صورة دم كاملة" }],
+    { name_ar: "صوره دم كامله" }), /توجد فحص بنفس الاسم/);
+  assert.match(validateDuplicateName("medicine-groups",
+    [{ id: 1, name_ar: "مسكنات" }], { name_ar: "المسكنات" }),
+    /مجموعة علاجات/);
+  assert.match(validateDuplicateName("radiology-services",
+    [{ id: 1, name_ar: "أشعة صدر" }], { name_ar: "اشعه صدر" }),
+    /خدمة أشعة/);
+  assert.match(validateDuplicateName("insurance-companies",
+    [{ id: 1, name_ar: "المتحدة للتأمين" }],
+    { name_ar: "المتحده للتامين" }), /شركة تأمين/);
+});
+check("medicine same name different concentration passes", () => {
+  const meds = [{ id: 1, name_ar: "باراسيتامول",
+    concentration: "500mg", dosage_form: "أقراص" }];
+  assert.equal(validateDuplicateName("medicines", meds,
+    { name_ar: "باراسيتامول", concentration: "1000mg",
+      dosage_form: "أقراص" }), "");
+  assert.match(validateDuplicateName("medicines", meds,
+    { name_ar: "باراسيتامول", concentration: "500mg",
+      dosage_form: "اقراص" }), /علاج/);
+});
+check("warehouse scoped by branch, people not blocked", () => {
+  const wh = [{ id: 1, name: "مخزن الصيدلية", branch: 1 }];
+  assert.equal(validateDuplicateName("warehouses", wh,
+    { name: "مخزن الصيدليه", branch: 2 }), "");
+  assert.match(validateDuplicateName("warehouses", wh,
+    { name: "مخزن الصيدليه", branch: 1 }), /مخزن/);
+  assert.equal(validateDuplicateName("patients",
+    [{ id: 1, name_ar: "أحمد سالم" }], { name_ar: "احمد سالم" }), "");
+  assert.equal(validateDuplicateName("doctors",
+    [{ id: 1, name_ar: "أحمد سالم" }], { name_ar: "احمد سالم" }), "");
+});
 
 console.log(`arabic-names: ${passed}/${passed} passed`);
